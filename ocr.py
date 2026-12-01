@@ -162,7 +162,7 @@ def recognition_warnings(text):
         for e in exprs:
             symbols |= {str(s) for s in e.free_symbols}
     except Exception:
-        return ["the recognized text could  not be parsed at all"]
+        return ["the recognized text could not be parsed at all"]
     if len(symbols) > 3:
         warnings.append(
             f"it uses {len(symbols)} different symbols "
