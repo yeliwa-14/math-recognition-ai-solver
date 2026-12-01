@@ -77,7 +77,7 @@ with tab_draw:
         height=220,
         width=700,
         drawing_mode="freedraw",
-     return_image_data=True,
+        return_image_data=True,
         key="board",
     )
     if st.button("🔍 Recognize drawing"):
