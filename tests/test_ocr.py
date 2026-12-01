@@ -4,7 +4,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ocr import _latex_to_plain as f
 from solver import parse
+from solver import parse as solver_parse
 import sympy as sp
+X = sp.Symbol("x")
 
 class TestLatexBridge(unittest.TestCase):
     def test_nested_frac(self):
@@ -42,11 +44,19 @@ class TestImageInput(unittest.TestCase):
         import io
         import importlib.util
         import numpy as np
+        from unittest import mock
         from ocr import recognize_image
         img = self._sample()
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         kinds = [np.array(img), img, buf.getvalue()]
+        with mock.patch.dict("os.environ", {}, clear=False):
+            import os
+            os.environ.pop("GEMINI_API_KEY", None)
+            self._check_kinds(kinds, recognize_image)
+
+    def _check_kinds(self, kinds, recognize_image):
+        import importlib.util
         if importlib.util.find_spec("pix2tex") is None:
             # No OCR model installed: every input kind must degrade
             # gracefully to None instead of raising.
@@ -150,3 +160,147 @@ class TestVariants(unittest.TestCase):
         from ocr import _variants
         imgs = list(_variants(Image.new("RGB", (60, 20), "white")))
         self.assertGreaterEqual(len(imgs), 3)
+
+
+class TestGeminiEngine(unittest.TestCase):
+    """Gemini is the primary engine; pix2tex is the fallback."""
+
+    def _img(self):
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (400, 300), "white")
+        ImageDraw.Draw(img).rectangle([150, 120, 250, 160], fill="black")
+        return img
+
+    def test_clean_latex_strips_fences_and_dollars(self):
+        from ocr import _clean_latex as c
+        self.assertEqual(c("```latex\n\\frac{1}{2}\n```"), "\\frac{1}{2}")
+        self.assertEqual(c("$x^{2}+1$"), "x^{2}+1")
+        self.assertEqual(c("  3y^{2}  "), "3y^{2}")
+        self.assertEqual(c(None), "")
+
+    def test_no_key_means_no_gemini_call(self):
+        import os
+        from unittest import mock
+        from ocr import _gemini_latex
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("GEMINI_API_KEY", None)
+            self.assertIsNone(_gemini_latex(self._img()))
+
+    def test_gemini_result_is_used_and_converted(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_gemini_latex",
+                               return_value=r"\frac{x^{2}}{2}"), \
+             mock.patch.object(ocr, "_load_model") as pix:
+            out = ocr.recognize_image(self._img())
+        self.assertEqual(out, "((x**(2))/(2))")
+        self.assertEqual(ocr.last_engine, "gemini")
+        pix.assert_not_called()  # heavy model never loaded
+
+    def test_falls_back_to_pix2tex_when_gemini_fails(self):
+        import ocr
+        from unittest import mock
+        fake = mock.Mock(return_value="3y^{2}")
+        with mock.patch.object(ocr, "_gemini_latex", return_value=None), \
+             mock.patch.object(ocr, "_load_model", return_value=fake):
+            out = ocr.recognize_image(self._img())
+        self.assertEqual(out, "3y**(2)")
+        self.assertEqual(ocr.last_engine, "pix2tex")
+
+    def test_none_when_no_engine_at_all(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_gemini_latex", return_value=None), \
+             mock.patch.object(ocr, "_load_model",
+                               side_effect=ImportError):
+            self.assertIsNone(ocr.recognize_image(self._img()))
+        self.assertIsNone(ocr.last_engine)
+
+
+class TestAuditLatexFixes(unittest.TestCase):
+    """F-05: LaTeX that used to change meaning silently."""
+
+    def test_sin_with_coefficient_argument(self):
+        self.assertEqual(f(r"\sin 2x"), "sin(2x)")
+        self.assertEqual(solver_parse(f(r"\sin 2x")), sp.sin(2 * X))
+
+    def test_sin_squared(self):
+        self.assertEqual(solver_parse(f(r"\sin^{2} x")), sp.sin(X) ** 2)
+
+    def test_adjacent_functions(self):
+        self.assertEqual(solver_parse(f(r"2\sin x\cos x")),
+                         2 * sp.sin(X) * sp.cos(X))
+
+    def test_pm_is_visible_not_dropped(self):
+        self.assertIn("±", f(r"x \pm 1"))
+        with self.assertRaises(Exception):
+            solver_parse(f(r"x \pm 1"))
+
+    def test_relations_are_visible_not_dropped(self):
+        self.assertIn("≠", f(r"\frac{1}{x} \neq 0"))
+        self.assertIn("≤", f(r"x \leq 3"))
+        self.assertIn("≥", f(r"x \geq 3"))
+
+    def test_unparseable_marker_triggers_warning(self):
+        from ocr import recognition_warnings as w
+        self.assertTrue(w(f(r"x \pm 1")))
+        self.assertTrue(w(f(r"x \neq 0")))
+
+    def test_dropped_commands_are_reported(self):
+        import ocr
+        f(r"\foo{3}")
+        self.assertEqual(ocr.last_dropped, ["foo"])
+        f(r"x+1")
+        self.assertEqual(ocr.last_dropped, [])
+
+
+class TestOcrFailureReasons(unittest.TestCase):
+    """F-09: the UI can tell WHY recognition failed."""
+
+    def _img(self):
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (400, 300), "white")
+        ImageDraw.Draw(img).rectangle([150, 120, 250, 160], fill="black")
+        return img
+
+    def test_bad_image_bytes(self):
+        import ocr
+        self.assertIsNone(ocr.recognize_image(b"not an image"))
+        self.assertEqual(ocr.last_error, "image_error")
+
+    def test_no_engine(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_gemini_latex", return_value=None), \
+             mock.patch.object(ocr, "_load_model", side_effect=ImportError):
+            ocr.last_gemini_error = None
+            self.assertIsNone(ocr.recognize_image(self._img()))
+        self.assertEqual(ocr.last_error, "no_engine")
+
+    def test_gemini_failed_and_no_fallback(self):
+        import ocr
+        from unittest import mock
+
+        def fail(img):
+            ocr.last_gemini_error = "QuotaError: 429"
+            return None
+        with mock.patch.object(ocr, "_gemini_latex", side_effect=fail), \
+             mock.patch.object(ocr, "_load_model", side_effect=ImportError):
+            self.assertIsNone(ocr.recognize_image(self._img()))
+        self.assertEqual(ocr.last_error, "gemini_failed_no_fallback")
+
+    def test_installed_but_broken_model(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_gemini_latex", return_value=None), \
+             mock.patch.object(ocr, "_load_model",
+                               side_effect=RuntimeError("cuda")):
+            self.assertIsNone(ocr.recognize_image(self._img()))
+        self.assertEqual(ocr.last_error, "model_error")
+
+    def test_success_clears_error(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_gemini_latex", return_value="3y^{2}"):
+            self.assertEqual(ocr.recognize_image(self._img()), "3y**(2)")
+        self.assertIsNone(ocr.last_error)

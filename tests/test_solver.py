@@ -281,5 +281,96 @@ class TestUniversalSolver(unittest.TestCase):
         self.assertEqual(sp.simplify(r - 2 * sp.cos(2 * x)), 0)
 
 
+
+class TestAuditRegressions(unittest.TestCase):
+    """One regression test per finding of the code audit (F-01..F-08)."""
+
+    # F-01: parse_expr uses eval(), so input is allow-listed first.
+    def test_f01_rejects_code_injection(self):
+        from solver import parse
+        for bad in ["__import__('os').system('id')", "().__class__",
+                    "eval(1)", "open(1)", "x[0]", "x; y", "a_b"]:
+            with self.assertRaises(ValueError, msg=bad):
+                parse(bad)
+
+    def test_f01_still_accepts_normal_math(self):
+        from solver import parse
+        for ok in ["3xy+2", "x(x+1)", "sin(x^2)", "|x-1|", "e^x",
+                   "sqrt(x)/2", "(x^2+1)^3", "2*x + 3", "x!"]:
+            parse(ok)  # must not raise
+
+    # F-02: real-domain check for logarithms
+    def test_f02_log_of_negative_has_no_real_solution(self):
+        steps, sol = solve_any("log(x) = log(-1)")
+        self.assertEqual(sol, set())
+        self.assertNotIn(-1, sol)
+
+    def test_f02_valid_log_equation_still_works(self):
+        _, sol = solve_any("log(x) + log(x-1) = log(2)")
+        self.assertEqual(sol, {2})
+
+    # F-03: 2x2 systems where equation 1 lacks the second variable
+    def test_f03_system_first_equation_missing_variable(self):
+        _, sol = solve_any("x = 1; x = 2*y")
+        self.assertEqual(sol, {x: 1, y: sp.Rational(1, 2)})
+        _, sol = solve_any("x = 1; 2*x + y = 3")
+        self.assertEqual(sol, {x: 1, y: 1})
+
+    def test_f03_system_order_independent(self):
+        _, a = solve_any("x + y = 3; x - y = 1")
+        _, b = solve_any("x - y = 1; x + y = 3")
+        self.assertEqual(a, b)
+
+    # F-04: only declared dependent symbols are implicit functions
+    def test_f04_free_symbol_is_constant(self):
+        _, r = differentiate_steps("x + a")
+        self.assertEqual(r, 1)
+        _, r = differentiate_steps("a*x^2")
+        self.assertEqual(sp.simplify(r - 2 * sp.Symbol("a") * x), 0)
+
+    def test_f04_y_is_still_implicit(self):
+        _, r = differentiate_steps("3*y^2")
+        self.assertEqual(sp.simplify(r - 6 * sp.Symbol("y")
+                                     * sp.Symbol("dy/dx")), 0)
+
+    # F-06: radical coefficient is divided out before squaring
+    def test_f06_radical_steps_match_the_algebra(self):
+        steps, sol = solve_any("2*sqrt(x+1) = 4")
+        text = "\n".join(steps)
+        self.assertEqual(sol, {3})
+        self.assertIn("Divide both sides by 2: sqrt(x + 1) = 2", text)
+        self.assertIn("Square both sides: x + 1 = 4", text)
+        self.assertNotIn("12 - 4*x", text)
+
+    # F-07: several absolute values
+    def test_f07_two_absolute_values(self):
+        _, sol = solve_any("abs(x) + abs(x-1) = 3")
+        self.assertEqual(sol, {2, -1})
+
+    def test_f07_unsupported_nesting_is_a_clear_error(self):
+        with self.assertRaises(ValueError):
+            solve_any("abs(abs(x)-1) + abs(x) = 3")
+
+    # F-08: one shared verification stage for every path
+    def test_f08_every_family_shows_a_verification_step(self):
+        for eq in ["2*x + 3 = 11", "x^2 - 4 = 0", "x/(x-1) = 2",
+                   "sqrt(x+1) = 2", "2^x = 8", "log(x) = 2",
+                   "sin(x) = 1/2", "abs(x) = 2", "x^3 - x = 0"]:
+            steps, sol = solve_any(eq)
+            self.assertTrue(any(s.startswith("Verification") for s in steps),
+                            eq)
+
+    def test_f08_system_is_verified(self):
+        steps, _ = solve_any("x + y = 3; x - y = 1")
+        self.assertTrue(any(s.startswith("Verification") for s in steps))
+
+    def test_f08_wrong_answer_is_dropped_not_shown(self):
+        from solver import _final_verify
+        steps, sol = _final_verify(
+            "x + 1 = 3", ["Start: x + 1 = 3", "Solution: x = 5"], {5})
+        self.assertEqual(sol, set())
+        self.assertIn("rejected", "\n".join(steps))
+
+
 if __name__ == "__main__":
     unittest.main()

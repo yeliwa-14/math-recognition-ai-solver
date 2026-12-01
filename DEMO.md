@@ -1,9 +1,10 @@
 # Live Demo Script — Math Recognition & Step-by-Step Solver
 
 ## Before you leave home (the night before)
-- [ ] Run `run.bat` once on the presentation laptop — first run installs
-      everything including the ~2 GB OCR model. **Do not** rely on
-      classroom internet for installation.
+- [ ] Run `run.bat` once on the presentation laptop, put your Gemini key
+      in `.streamlit/secrets.toml`, and run `install-ocr.bat` too so the
+      offline pix2tex fallback is ready if the classroom Wi-Fi dies.
+      **Do not** rely on classroom internet for installation.
 - [ ] Open the app and solve the three demo examples below once, so the
       model and the app are warm.
 - [ ] Keep this fallback ready: if handwriting recognition misreads,
@@ -21,8 +22,8 @@ techniques from our course."
    on the board → Recognize → the expression appears typeset.
    (Backup input: the **Upload an image** tab takes a photo/screenshot
    of an equation through the same OCR.)
-   *Say:* "A Transformer OCR model (LaTeX-OCR) converts the handwriting
-   to LaTeX."
+   *Say:* "A vision model (Gemini) converts the handwriting to LaTeX —
+   with an offline Transformer OCR (LaTeX-OCR) as the fallback."
 2. **Explain with AI** → the steps appear.
    *Say:* "Differentiation is done by a **rule-based expert system**: a
    knowledge base of calculus rules and an inference engine that walks
@@ -69,12 +70,13 @@ techniques from our course."
   the top node of the expression tree (Add → sum rule, Mul → product or
   constant-multiple, Pow → power/chain, function → chain), applies it,
   and recurses on the children — forward chaining over the tree.
-- **Where is the learning part?** The OCR model is a trained
-  Transformer (encoder–decoder with attention) — deep learning.
+- **Where is the learning part?** The recognizer is a trained
+  vision Transformer model (Gemini, with pix2tex as offline fallback) —
+  deep learning.
   The solvers are *symbolic* AI: they don't learn, they reason — which
   is why their steps are explainable, unlike a neural net.
 - **What if the OCR misreads my handwriting?** Three defences: the
-  model reads several preprocessed variants of the drawing and a
+  offline model reads several preprocessed variants of the drawing and a
   symbolic validator picks the most plausible reading
   (generate-and-test); the
   recognized text always lands in the type box so I can correct it

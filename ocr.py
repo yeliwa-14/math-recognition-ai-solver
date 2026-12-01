@@ -1,18 +1,40 @@
 """
 Handwritten-math OCR bridge.
 
-Uses pix2tex (LaTeX-OCR, a Transformer model trained on rendered and
-handwritten math) to turn a board drawing into LaTeX, then converts the
-LaTeX into the solver's plain-text expression format.
+Primary engine: Gemini Flash vision (free tier, needs GEMINI_API_KEY),
+which reads freehand math far better than a typeset-trained model.
+Fallback engine: pix2tex (LaTeX-OCR, a local Transformer) when there is
+no key, no network, or Gemini fails. Either way the result is LaTeX,
+which is converted into the solver's plain-text expression format.
 
-The import is lazy: the rest of the app (typed input + solver) works
-without the heavy model installed.
+All imports are lazy: the rest of the app (typed input + solver) works
+without any OCR engine installed.
 """
 
 import io
+import os
 import re
 
 _model = None
+
+# Which engine produced the last result: "gemini", "pix2tex" or None.
+last_engine = None
+# Why the last recognition failed (None on success): one of
+# "image_error", "no_engine" (no key + pix2tex not installed),
+# "gemini_failed_no_fallback", "model_error" (pix2tex installed but
+# loading/running failed), "unreadable" (no usable result).
+last_error = None
+# LaTeX commands the converter did not understand in the last conversion.
+last_dropped = []
+_dropped = []
+# Gemini's own failure message (key set but the call failed), if any.
+last_gemini_error = None
+
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+_GEMINI_PROMPT = (
+    "Transcribe the handwritten math expression in this image into "
+    "LaTeX. Return only the LaTeX, no explanation, no markdown fences."
+)
 
 
 def _load_model():
@@ -102,9 +124,11 @@ def _convert(s):
             elif name in _GREEK:
                 out.append(name.lower())
             elif j < len(s) and s[j] == "{":
+                _dropped.append(name)
                 inner, j = _read_braced(s, j)
                 out.append(_convert(inner))
-            # else: unknown bare command — drop it entirely
+            else:
+                _dropped.append(name)  # unknown bare command — dropped
             i = j
         else:
             out.append(s[i])
@@ -117,14 +141,37 @@ def _latex_to_plain(latex: str) -> str:
     braced exponents via a brace-matching parser (a flat regex cannot)."""
     s = latex
     s = s.replace(r"\dfrac", r"\frac").replace(r"\tfrac", r"\frac")
+    # Symbols the solver cannot represent are turned into a VISIBLE marker
+    # (not dropped), so the text fails to parse and the user is warned
+    # instead of getting a silently different expression.
+    for a, b in ((r"\leq", "≤"), (r"\geq", "≥"), (r"\neq", "≠"),
+                 (r"\le", "≤"), (r"\ge", "≥"), (r"\ne", "≠"),
+                 (r"\pm", "±"), (r"\mp", "∓"), (r"\approx", "≈"),
+                 (r"\infty", "oo")):
+        s = re.sub(re.escape(a) + r"(?![a-zA-Z])", b, s)
     for a, b in ((r"\left", ""), (r"\right", ""), (r"\cdot", "*"),
                  (r"\times", "*"), (r"\div", "/"), (r"\pi", "pi")):
         s = s.replace(a, b)
-    s = re.sub(r"\\(sin|cos|tan|log|ln|exp)\b", r"\1", s)
-    # \sin x (bare argument, no parentheses) -> sin(x): without this the
-    # converter emits "sinx", which parses as s*i*n*x.
-    s = re.sub(r"\b(sin|cos|tan|log|ln|exp)\s*([a-zA-Z0-9])", r"\1(\2)", s)
+    s = re.sub(r"\\(sin|cos|tan|log|ln|exp)\b", r" \1 ", s)
+    # \sin 2x / \sin x^{2} (bare argument, no parentheses) -> sin(2x) /
+    # sin(x^{2}): the argument is a coefficient, a letter and an optional
+    # exponent. Without this the converter emits "sin2x", or the old
+    # one-character rule produced sin(2)x.
+    # \sin^{2} x means (sin x)^2
+    s = re.sub(r"(?<![a-zA-Z])(sin|cos|tan)\s*\^\{?(\d)\}?\s*([a-zA-Z])",
+               r"(\1(\3))^{\2}", s)
+
+    def _wrap_arg(m):
+        return f"{m.group(1)}({m.group(2)})" if m.group(2) else m.group(0)
+    s = re.sub(
+        r"(?<![a-zA-Z])(sin|cos|tan|log|ln|exp)\s*"
+        r"((?:\d+(?:\.\d+)?)?[a-zA-Z](?:\^\{[^{}]*\}|\^[a-zA-Z0-9])?"
+        r"|\d+(?:\.\d+)?)",
+        _wrap_arg, s)
+    _dropped.clear()
     s = _convert(s)
+    global last_dropped
+    last_dropped = list(_dropped)
     s = s.replace("\\", "").replace(" ", "")
     return s.strip()
 
@@ -227,34 +274,95 @@ def strip_derivative_prefix(text):
     return rest
 
 
+def _clean_latex(text):
+    """Strip markdown fences / $ delimiters a chat model may add."""
+    text = (text or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
+    text = text.strip("$").strip()
+    text = re.sub(r"^\\\[|\\\]$", "", text).strip()
+    return text
+
+
+def _gemini_latex(img):
+    """LaTeX from Gemini vision, or None if no key / SDK / network.
+    The reason for a failure is kept in `last_gemini_error`."""
+    global last_gemini_error
+    last_gemini_error = None
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        return None
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=key)
+        resp = client.models.generate_content(
+            model=GEMINI_MODEL, contents=[img, _GEMINI_PROMPT])
+        return _clean_latex(resp.text) or None
+    except ImportError:
+        last_gemini_error = "the google-genai package is not installed"
+    except Exception as e:  # network, quota, bad key, bad model name...
+        last_gemini_error = f"{type(e).__name__}: {e}"[:200]
+    return None
+
+
 def recognize_image(image_data):
     """Recognize a math expression in an image.
 
     Accepts a numpy array (RGBA, from the drawable canvas), a PIL
     Image, or raw image bytes (an uploaded file). Returns a plain-text
-    expression, or None if the OCR model is not installed."""
+    expression, or None. Tries Gemini first, then the local pix2tex
+    model. When it returns None, `last_error` says why (see top of
+    this module) and `last_gemini_error` holds Gemini's own message."""
+    global last_engine, last_error, last_dropped
+    last_engine, last_error = None, None
     try:
         from PIL import Image
+        if isinstance(image_data, (bytes, bytearray)):
+            img = Image.open(io.BytesIO(image_data))
+        elif hasattr(image_data, "astype"):  # numpy array from the canvas
+            img = Image.fromarray(image_data.astype("uint8"))
+        else:  # already a PIL Image
+            img = image_data
+        img = _preprocess(img)
     except Exception:
+        last_error = "image_error"
         return None
+
+    # 1) Gemini vision (best on handwriting)
+    latex = _gemini_latex(img)
+    if latex:
+        try:
+            text = _latex_to_plain(latex)
+        except Exception:
+            text = None
+        if text:
+            last_engine = "gemini"
+            return text
+
+    # 2) local pix2tex fallback
     try:
         model = _load_model()
-    except Exception:
+    except ImportError:
+        last_error = ("gemini_failed_no_fallback"
+                      if last_gemini_error else "no_engine")
         return None
-    if isinstance(image_data, (bytes, bytearray)):
-        img = Image.open(io.BytesIO(image_data))
-    elif hasattr(image_data, "astype"):  # numpy array from the canvas
-        img = Image.fromarray(image_data.astype("uint8"))
-    else:  # already a PIL Image
-        img = image_data
-    img = _preprocess(img)
-    texts = []
+    except Exception:
+        last_error = "model_error"
+        return None
+    candidates = []  # (text, dropped commands)
     for variant in _variants(img):
         try:
-            texts.append(_latex_to_plain(model(variant)))
+            t = _latex_to_plain(model(variant))
+            candidates.append((t, list(last_dropped)))
         except Exception:
             continue
-    return _pick_best(texts)
+    best = _pick_best([t for t, _ in candidates])
+    if not best:
+        last_error = "model_error" if not candidates else "unreadable"
+        return None
+    last_dropped = next(d for t, d in candidates if t == best)
+    last_engine = "pix2tex"
+    return best
 
 
 def recognition_warnings(text):

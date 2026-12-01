@@ -1,2 +1,3 @@
-# Optional: handwriting recognition model (Transformer OCR, ~2 GB download)
+# OPTIONAL offline fallback: local Transformer OCR (~2 GB download).
+# Not needed when GEMINI_API_KEY is set. Install with install-ocr.bat.
 pix2tex

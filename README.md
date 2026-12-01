@@ -12,25 +12,36 @@ typing box, so you can fix any misread before solving.
 |---|---|---|
 | Differentiation engine | **Rule-based Expert System** | A knowledge base of calculus rules (power, product, chain, implicit…). An inference engine walks the expression tree, fires the matching rule at each node, and logs every firing as one explanation step. |
 | Equation solver | **A\* Search** + dedicated step generators | Linear equations are solved by **A\* search** (state = the equation, actions = algebraic moves, goal = *x* isolated; the admissible heuristic is unit-tested against brute-force BFS, and **the A\* path is the step-by-step explanation**). Every other family has its own step generator — polynomials of any degree (factoring / quadratic formula), rational (LCD, extraneous-denominator check), radical (isolate, square, check), exponential & logarithmic (log laws, domain check), trigonometric (solutions in [0, 2π)), absolute value (case split), and linear systems (elimination). **Every candidate answer is verified by substitution into the original equation.** |
-| Handwriting recognition | **Transformer OCR** (pix2tex / LaTeX-OCR) | Turns a board drawing into LaTeX, converted to the solver's input format. |
+| Handwriting recognition | **Vision LLM (Gemini Flash)** + **Transformer OCR** fallback (pix2tex) | Turns a board drawing into LaTeX, converted to the solver's input format. |
 | Verification | SymPy | Parses expressions and checks every final answer. |
 
 ## Run it (Windows)
 
 Double-click **`run.bat`** — first run creates a virtual environment and
-installs everything (the OCR model is ~2 GB, install it the night before
-the demo, not in the classroom). The app opens in your browser.
+installs the dependencies, then the app opens in your browser. The
+offline OCR model (pix2tex, ~2 GB) is optional: run **`install-ocr.bat`**
+the night before the demo, not in the classroom.
 
 Manual run (any OS):
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate        # Windows  (source .venv/bin/activate on Linux/macOS)
-pip install -r requirements.txt -r requirements-ocr.txt
+pip install -r requirements.txt            # add -r requirements-ocr.txt for the offline model
 streamlit run app.py
 ```
 
-Without the OCR package the app still works fully with typed input —
+### Enabling handwriting recognition
+
+Get a free key from Google AI Studio, then either set the environment
+variable `GEMINI_API_KEY`, or create `.streamlit/secrets.toml` with
+`GEMINI_API_KEY = "your-key"` (that folder is git-ignored — never commit
+the key). Optional `GEMINI_MODEL` overrides the model name. Without a key
+the app falls back to local pix2tex.
+
+Copy `secrets.example.toml` to `.streamlit/secrets.toml` as a template.
+
+Without any OCR engine the app still works fully with typed input —
 the drawing tab simply tells you the model is not installed.
 
 ## Demo flow (2 minutes)
@@ -52,7 +63,7 @@ the drawing tab simply tells you the model is not installed.
 python -m unittest discover -s tests -v
 ```
 
-51 tests: differentiation vs SymPy (including the implicit case and a
+93 tests (55 solver + 38 OCR): differentiation vs SymPy (including the implicit case and a
 named quotient rule), A\* solutions, heuristic admissibility and path
 optimality against brute-force BFS on 10 hand-picked equations plus
 150 randomized ones, and the universal solver — cubic factoring,
@@ -61,15 +72,27 @@ case), radical equations with extraneous-root rejection, exponential,
 logarithmic, trigonometric, absolute-value, and a 2×2 system — plus
 the LaTeX converter (nested fractions, `\cdot`, `\times`…) — plus the
 image pipeline (ink-cropping preprocessing; canvas arrays, PIL images
-and uploaded file bytes all accepted, graceful failure without the
-model).
+and uploaded file bytes all accepted, Gemini-first engine with pix2tex
+fallback, structured failure reasons) — plus one regression test per
+issue found in the code audit (input allow-list, real-domain log check,
+systems, constants in differentiation, radical steps, several |abs|,
+unified verification, LaTeX `\\pm` / `\\neq` / `\\sin 2x`).
 
 ## Files
 
 - `app.py` — Streamlit UI (drawing board, modes, steps panel)
 - `solver.py` — expert system + A\* solver (the core; unit-tested)
-- `ocr.py` — pix2tex bridge + LaTeX→text converter
+- `ocr.py` — Gemini-first / pix2tex-fallback OCR bridge + LaTeX→text converter
+- `eval_ocr.py` — measures real handwriting accuracy on your own images
 - `tests/` — unit tests (solver + OCR converter)
 - `PLAN.md` — architecture and algorithm mapping
 - `DEMO.md` — live-presentation script and expected questions
 - `REPORT.md` — the written project report
+
+## Security note
+
+User text is validated by an allow-list (digits, letters, `+ - * / ^ ( ) | !`,
+known math functions only) before it reaches SymPy's `parse_expr`, which
+uses `eval` internally. That is enough for a local demo; it is not a
+sandbox, so do not expose the app to untrusted users on the internet
+without a stricter parser.

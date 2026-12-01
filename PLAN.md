@@ -8,7 +8,8 @@ the full step-by-step solution.
 
 1. **Recognition (input)**
    - Draw on a canvas (Streamlit drawable canvas) or upload an image.
-   - Handwritten-math OCR: LaTeX-OCR (pix2tex, Transformer-based) -> LaTeX.
+   - Handwritten-math OCR: Gemini Flash vision -> LaTeX (primary);
+     LaTeX-OCR (pix2tex, Transformer) as the offline fallback.
    - Fallback: type the expression directly (demo never breaks).
 
 2. **Solver core (`solver.py`) — DONE, tested**
@@ -54,8 +55,9 @@ the full step-by-step solution.
 - [x] LaTeX -> internal expression bridge (brace-matching parser,
       handles nested fractions)
 - [x] Streamlit UI: canvas + expression display + steps panel
-- [x] OCR integration code (pix2tex) + typed-input fallback
-      (model itself installs on the demo laptop via run.bat — ~2 GB)
+- [x] OCR: Gemini vision (primary) + pix2tex (offline fallback) +
+      typed-input fallback; structured failure reasons
+- [x] Code-audit fixes F-01..F-11 with regression tests (93 tests)
 - [ ] Integrals + limits modules (same expert-system pattern)
 - [ ] Report + presentation
 

@@ -7,12 +7,15 @@ and "Explain with AI" shows the full step-by-step solution produced by:
   * an A* SEARCH (equation solving).
 """
 
+import os
+
 import numpy as np
 import sympy as sp
 import streamlit as st
 from streamlit_drawable_canvas import st_canvas
 
 from solver import differentiate_steps, solve_any, parse
+import ocr
 from ocr import (recognize_image, recognition_warnings,
                  strip_derivative_prefix)
 
@@ -40,6 +43,13 @@ st.sidebar.markdown(
     "step generator, and answers are verified by substitution."
 )
 
+# Gemini key: environment variable, or .streamlit/secrets.toml
+if not os.environ.get("GEMINI_API_KEY"):
+    try:
+        os.environ["GEMINI_API_KEY"] = st.secrets["GEMINI_API_KEY"]
+    except Exception:
+        pass
+
 if "expr_input" not in st.session_state:
     st.session_state["expr_input"] = "3*y^2"
 
@@ -56,6 +66,10 @@ def _recognize(source, blank=False):
             text = strip_derivative_prefix(text)
         st.session_state["expr_input"] = text
         problems = recognition_warnings(text)
+        if ocr.last_dropped:
+            problems.append("symbols the solver does not understand were "
+                            "ignored (" + ", ".join(
+                                "\\" + n for n in ocr.last_dropped) + ")")
         if problems:
             st.warning(
                 "⚠️ Recognized — but this looks unreliable: "
@@ -64,14 +78,30 @@ def _recognize(source, blank=False):
                   "please check and fix the text in the 'Type it' tab "
                   "before solving.")
         else:
-            st.success(f"Recognized: `{text}` — you can edit it in the "
-                       "'Type it' tab before solving.")
+            engine = {"gemini": "Gemini", "pix2tex": "pix2tex"}.get(
+                ocr.last_engine, "OCR")
+            st.success(f"Recognized ({engine}): `{text}` — you can edit "
+                       "it in the 'Type it' tab before solving.")
     else:
-        st.warning(
-            "The handwriting model (pix2tex) is not installed in this "
-            "environment yet — type the expression in the 'Type it' "
-            "tab, or install it with `pip install pix2tex`."
-        )
+        why = ocr.last_error
+        if why == "no_engine":
+            msg = ("No handwriting engine is available. Set GEMINI_API_KEY "
+                   "(free key from Google AI Studio) in "
+                   ".streamlit/secrets.toml, or install the local model "
+                   "with `pip install pix2tex`.")
+        elif why == "gemini_failed_no_fallback":
+            msg = (f"Gemini could not read the image "
+                   f"({ocr.last_gemini_error}) and the local pix2tex "
+                   "model is not installed.")
+        elif why == "model_error":
+            msg = ("The local pix2tex model is installed but failed to "
+                   "load or run — check the terminal for details.")
+        elif why == "image_error":
+            msg = "The image could not be read — try another file."
+        else:
+            msg = ("The model could not read this drawing — draw larger "
+                   "and thicker, or type the expression.")
+        st.warning(msg + " Meanwhile you can type it in the 'Type it' tab.")
 
 
 tab_draw, tab_upload, tab_type = st.tabs(

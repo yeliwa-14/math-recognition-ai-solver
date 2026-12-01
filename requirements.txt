@@ -1,5 +1,10 @@
-streamlit
-streamlit-drawable-canvas
-sympy
-pillow
-numpy
+# Version ranges are bounded to the major versions this project was tested
+# with. For a fully reproducible demo laptop, run once after everything works:
+#   pip freeze > requirements.lock.txt
+streamlit>=1.30,<2
+streamlit-drawable-canvas>=0.9.3,<1
+sympy>=1.12,<2
+pillow>=10,<14
+numpy>=1.26,<3
+# Gemini vision client (light) - the primary handwriting engine
+google-genai>=1.0,<2

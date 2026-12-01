@@ -43,6 +43,44 @@ TRANSFORMS = standard_transformations + (
 
 x, y = sp.symbols("x y")
 
+# Names the parser may CALL as functions. parse_expr uses eval() under the
+# hood, so every input is validated against this allowlist first.
+_ALLOWED_FUNCS = {
+    "sin", "cos", "tan", "cot", "sec", "csc", "asin", "acos", "atan",
+    "sinh", "cosh", "tanh", "log", "ln", "exp", "sqrt", "abs", "Abs",
+}
+_ALLOWED_CHARS = re.compile(r"^[A-Za-z0-9\s+\-*/^().,|!]*$")
+
+
+def _check_safe(text):
+    """Reject anything that is not plain math before it reaches eval().
+
+    Allowed: digits, letters, + - * / ^ ( ) , . | ! and whitespace; only
+    known math functions may be called; no underscores (so no dunder
+    tricks), no quotes/brackets, no attribute access."""
+    if not _ALLOWED_CHARS.match(text):
+        raise ValueError("the expression contains unsupported characters "
+                         "(only digits, letters and + - * / ^ ( ) | are "
+                         "allowed)")
+    if re.search(r"\.\s*[A-Za-z]", text):
+        raise ValueError("the expression contains an unsupported '.'")
+    for name in re.findall(r"([A-Za-z]+)\s*\(", text):
+        if len(name) > 1 and name not in _ALLOWED_FUNCS:
+            raise ValueError(f"unsupported function '{name}'")
+
+
+
+
+def _expand_factorials(text):
+    """Postfix factorial: SymPy's parser does not reliably accept
+    'x!' / '5!' / '(x+1)!' across versions, so rewrite it to the
+    equivalent factorial(...) call (binds to the preceding atom:
+    a parenthesised group, a number, or a single letter)."""
+    text = re.sub(r"\(([^()]+)\)!", r"factorial(\1)", text)
+    text = re.sub(r"([A-Za-z]|\d+(?:\.\d+)?)!", r"factorial(\1)", text)
+    return text
+
+
 
 def parse(text):
     """Parse '3y^2' / '2x + 3' style input into a SymPy expression.
@@ -52,7 +90,9 @@ def parse(text):
     (1.0*x never equals x). '|u|' is rewritten to abs(u)."""
     if len(text) > 300:
         raise ValueError("expression is too long (300 characters max)")
+    _check_safe(text)
     text = re.sub(r"\|([^|]+)\|", r"abs(\1)", text)
+    text = _expand_factorials(text)
     expr = parse_expr(
         text.replace("^", "**"),
         transformations=TRANSFORMS,
@@ -99,6 +139,14 @@ class DiffExpert:
                 f"Power rule: d/d{self.var}({self.var}) = 1."
             )
             return sp.Integer(1)
+
+        if isinstance(expr, sp.Symbol) and expr not in self.dependent:
+            # any other symbol (a, b, k...) is a constant w.r.t. the variable
+            self.steps.append(
+                f"{expr} is treated as a constant, so "
+                f"d/d{self.var}({expr}) = 0."
+            )
+            return sp.Integer(0)
 
         if isinstance(expr, sp.Symbol):
             # a dependent variable, e.g. y while differentiating w.r.t. x
@@ -397,18 +445,27 @@ def solve_equation_astar(equation_text, max_nodes=5000):
 y, z = sp.symbols("y z")
 
 
+def _holds(lhs, rhs, var, val):
+    """True if var = val satisfies lhs = rhs in the intended domain.
+
+    A REAL candidate must make both sides real numbers: if a side comes
+    out complex (log of a negative, sqrt of a negative...) the candidate
+    is outside the real domain and is rejected. Non-real candidates
+    (e.g. x = i for x^2 + 1 = 0) are judged by substitution alone."""
+    try:
+        l = complex(sp.N(lhs.subs(var, val), 15))
+        r = complex(sp.N(rhs.subs(var, val), 15))
+        v = complex(sp.N(val, 15))
+    except Exception:
+        return False
+    if abs(v.imag) < 1e-12 and (abs(l.imag) > 1e-9 or abs(r.imag) > 1e-9):
+        return False
+    return abs(l - r) < 1e-6
+
+
 def _verify(lhs, rhs, sols):
     """Keep only candidates that satisfy the original equation."""
-    good = []
-    for s in sols:
-        try:
-            l = complex(sp.N(lhs.subs(x, s), 15))
-            r = complex(sp.N(rhs.subs(x, s), 15))
-            if abs(l - r) < 1e-6:
-                good.append(s)
-        except Exception:
-            continue
-    return good
+    return [s for s in sols if _holds(lhs, rhs, x, s)]
 
 
 def _solution_line(roots):
@@ -514,9 +571,19 @@ def _solve_radical_steps(lhs, rhs):
         terms = list(sp.Add.make_args(expr))
         with_rad = sum(t for t in terms if t.has(rad))
         without = sum(t for t in terms if not t.has(rad))
-        steps.append(f"Isolate the square root: {rad} = {-without}")
-        squared = sp.expand(without ** 2 - (sp.expand(with_rad / rad)) ** 2 * rad.base)
-        steps.append(f"Square both sides: {squared} = 0")
+        coeff = sp.simplify(with_rad / rad)
+        if coeff.has(x) or coeff == 0:
+            steps.append("Isolate the square root and square both sides.")
+        else:
+            steps.append(f"Isolate the square root term: "
+                         f"{with_rad} = {-without}")
+            isolated = sp.expand(-without)
+            if coeff != 1:
+                isolated = sp.expand(isolated / coeff)
+                steps.append(f"Divide both sides by {coeff}: "
+                             f"{rad} = {isolated}")
+            squared = sp.expand(isolated ** 2)
+            steps.append(f"Square both sides: {rad.base} = {squared}")
     else:
         steps.append("Isolate a square root and square both sides "
                      "(repeating if needed) to clear all radicals.")
@@ -620,10 +687,17 @@ def _solve_log_steps(lhs, rhs):
             steps.append(f"Both sides are now a log with base {base}, so "
                          f"the arguments must be equal: {inner} = {target}")
         else:
+            if other.has(sp.I):
+                steps.append(
+                    "A real logarithm is only defined for positive "
+                    "arguments, but the other side contains the log of "
+                    "a non-positive number — undefined over the reals.")
+                steps.append(_solution_line([]))
+                return steps, set()
             steps.append(f"Rewrite in exponential form: {inner} = "
                          f"{base}^({other})")
             target = sp.simplify(base ** other)
-        sub_steps, roots_set = solve_any(f"{inner} = {target}")
+        sub_steps, roots_set = _solve_any_core(f"{inner} = {target}")
         if inner != x:
             steps += [s for s in sub_steps
                       if not s.startswith("Start:")
@@ -702,8 +776,41 @@ def _solve_trig_steps(lhs, rhs):
     return steps, set(roots)
 
 
+def _solve_abs_multi(lhs, rhs, abs_atoms):
+    """Case split over EVERY absolute value (sign of each argument)."""
+    if len(abs_atoms) > 3:
+        raise ValueError("At most 3 absolute-value terms are supported.")
+    if any(a.args[0].has(sp.Abs) for a in abs_atoms):
+        raise ValueError("Nested absolute values are not supported.")
+    steps = [f"Start: {lhs} = {rhs}",
+             "There are several absolute values, so split into cases by "
+             "the sign of each expression inside |...|."]
+    roots = []
+    for signs in itertools.product((1, -1), repeat=len(abs_atoms)):
+        sub = {a: sg * a.args[0] for a, sg in zip(abs_atoms, signs)}
+        label = " and ".join(
+            f"{a.args[0]} {'>=' if sg == 1 else '<'} 0"
+            for a, sg in zip(abs_atoms, signs))
+        l2, r2 = lhs.xreplace(sub), rhs.xreplace(sub)
+        try:
+            cands = sp.solve(sp.Eq(l2, r2), x)
+        except NotImplementedError:
+            continue
+        for r in _verify(lhs, rhs, cands):
+            ok = all((float(sp.N(a.args[0].subs(x, r))) >= -1e-12) == (sg == 1)
+                     or abs(float(sp.N(a.args[0].subs(x, r)))) < 1e-12
+                     for a, sg in zip(abs_atoms, signs))
+            if ok and r not in roots:
+                steps.append(f"Case {label}: x = {r} (consistent with the case).")
+                roots.append(r)
+    steps.append(_solution_line(roots))
+    return steps, set(roots)
+
+
 def _solve_abs_steps(lhs, rhs):
     abs_atoms = list((lhs - rhs).atoms(sp.Abs))
+    if len(abs_atoms) > 1:
+        return _solve_abs_multi(lhs, rhs, abs_atoms)
     target = abs_atoms[0]
     inside = target.args[0]
     steps = [f"Start: {lhs} = {rhs}",
@@ -752,6 +859,11 @@ def _solve_system_steps(text):
         e1 = sp.expand(eqs[0].lhs - eqs[0].rhs)
         e2 = sp.expand(eqs[1].lhs - eqs[1].rhs)
         c1, c2 = e1.coeff(b), e2.coeff(b)
+        if c1 == 0 and c2 == 0:
+            a, b = b, a  # b is absent from both: eliminate the other one
+            c1, c2 = e1.coeff(b), e2.coeff(b)
+        if c1 == 0 and c2 == 0:
+            raise ValueError("This system has no usable variables.")
         combo = sp.expand(e1 * c2 - e2 * c1)
         steps.append(f"Eliminate {b}: combine the equations to get {combo} = 0.")
         if a not in combo.free_symbols:
@@ -767,8 +879,10 @@ def _solve_system_steps(text):
             return steps, {}
         va = sp.solve(combo, a)[0]
         steps.append(f"Solve for {a}: {a} = {va}.")
-        vb = sp.solve(eqs[0].subs(a, va), b)[0]
-        steps.append(f"Substitute back into equation 1: {b} = {vb}.")
+        # back-substitute into an equation that actually contains b
+        k = 0 if c1 != 0 else 1
+        vb = sp.solve(eqs[k].subs(a, va), b)[0]
+        steps.append(f"Substitute back into equation {k + 1}: {b} = {vb}.")
         sol = {a: va, b: vb}
     else:
         steps.append("Solve by Gaussian elimination (row reduction).")
@@ -781,7 +895,7 @@ def _solve_system_steps(text):
     return steps, sol
 
 
-def solve_any(equation_text):
+def _solve_any_core(equation_text):
     """Dispatch to the right step-generating solver for any equation type.
     Returns (steps, solutions) — a set of x-values, or a dict for systems."""
     text = equation_text.strip()
@@ -866,6 +980,67 @@ def solve_any(equation_text):
                 continue
     steps.append(_solution_line(roots))
     return steps, set(roots)
+
+
+def _fmt(v):
+    try:
+        v = sp.simplify(v)
+    except Exception:
+        pass
+    return str(v)
+
+
+def _final_verify(text, steps, sol):
+    """Shared last stage for EVERY solving path: substitute each answer
+    into the ORIGINAL equation(s) and drop any that do not hold."""
+    if not sol:
+        return steps, sol
+    if isinstance(sol, dict):  # linear system
+        eqs = []
+        for part in text.split(";"):
+            if part.strip():
+                l, r = part.split("=", 1)
+                eqs.append((parse(l), parse(r)))
+        ok = all(abs(complex(sp.N(l.subs(sol) - r.subs(sol)))) < 1e-6
+                 for l, r in eqs)
+        if not ok:
+            raise ValueError("internal check failed: the computed solution "
+                             "does not satisfy the original system.")
+        note = "Verification: substituting " + ", ".join(
+            f"{k} = {v}" for k, v in sol.items()) + \
+            " into every original equation gives true statements. ✓"
+    else:
+        lhs_t, rhs_t = text.split("=", 1)
+        lhs, rhs = parse(lhs_t), parse(rhs_t)
+        syms = (lhs - rhs).free_symbols
+        var = x if x in syms else (next(iter(syms)) if len(syms) == 1 else x)
+        good = [r for r in sol if _holds(lhs, rhs, var, r)]
+        if len(good) != len(sol):
+            bad = [r for r in sol if r not in good]
+            steps = steps + [f"Verification: {var} = {b} does NOT satisfy "
+                             "the original equation — rejected."
+                             for b in bad]
+            sol = set(good)
+            if not sol:
+                return steps + ["Solution: no (real) solution satisfies "
+                                "the original equation."], sol
+        shown = sorted(sol, key=lambda r: str(r))[:3]
+        note = "Verification: " + "; ".join(
+            f"{var} = {r} gives {_fmt(lhs.subs(var, r))} = "
+            f"{_fmt(rhs.subs(var, r))}" for r in shown) + " ✓"
+    steps = list(steps)
+    if steps and steps[-1].startswith("Solution"):
+        steps.insert(len(steps) - 1, note)
+    else:
+        steps.append(note)
+    return steps, sol
+
+
+def solve_any(equation_text):
+    """Solve any supported equation family and verify the answer.
+    Returns (steps, solutions) — a set of values, or a dict for systems."""
+    steps, sol = _solve_any_core(equation_text)
+    return _final_verify(equation_text.strip(), steps, sol)
 
 
 # ----------------------------------------------------------------------

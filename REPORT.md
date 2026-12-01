@@ -38,7 +38,7 @@ explanation the student sees *is* the algorithm's own trace.
 ## 2. System Architecture
 
 ```
-Draw / Type ──► OCR (pix2tex, Transformer) ──► LaTeX
+Draw / Type ──► OCR (Gemini vision → pix2tex fallback) ──► LaTeX
                                                    │
                                         LaTeX→text converter
                                         (brace-matching parser)
@@ -58,12 +58,12 @@ Draw / Type ──► OCR (pix2tex, Transformer) ──► LaTeX
 | Expert systems (knowledge base + inference engine) | Differentiation rules and the engine that fires them |
 | Informed search — A\* | Solving linear equations; the search path is the explanation |
 | Heuristic design & admissibility | The equation-distance heuristic (Section 4.2) |
-| Deep learning / Transformers | Handwriting recognition (LaTeX-OCR) |
+| Deep learning / Transformers | Handwriting recognition (Gemini vision; pix2tex LaTeX-OCR fallback) |
 | Symbolic computation | SymPy for parsing and answer verification only |
 
 ## 3. Handwriting Recognition
 
-Recognition uses **pix2tex (LaTeX-OCR)**, a pre-trained
+Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **pix2tex (LaTeX-OCR)** as an offline fallback. pix2tex is a pre-trained
 encoder–decoder Transformer that maps an image of a formula to LaTeX.
 Its output is converted to the solver's input syntax by a small
 brace-matching parser that handles nested fractions, square roots,
@@ -182,7 +182,7 @@ into the original equation** before it is reported.
 
 ## 6. Testing and Results
 
-The project ships with a unit-test suite (51 tests, all passing):
+The project ships with a unit-test suite (93 tests, all passing: 55 solver + 38 OCR):
 
 - **Differentiation:** 7 test cases (8 checks) compared symbolically
   against SymPy, including implicit differentiation, chain, product,
@@ -207,13 +207,21 @@ The project ships with a unit-test suite (51 tests, all passing):
   steps show the reference angle.
 - **LaTeX converter & image pipeline:** nested fractions and
   `\cdot`/`\times`-style operator output from the OCR model;
-  ink-cropping preprocessing and graceful failure without the model.
+  ink-cropping preprocessing; Gemini-first engine with pix2tex
+  fallback and structured failure reasons.
+- **Audit regressions:** an independent code review found eight
+  correctness/robustness problems (unsafe `eval` input, a log root
+  accepted outside the real domain, 2×2 systems crashing, free symbols
+  treated as functions, wrong radical steps, several absolute values,
+  verification not applied on every path, LaTeX symbols silently
+  dropped). Each was fixed and has its own regression test.
 
-**Handwriting recognition accuracy:** measured by the author on 10
-self-written expressions before submission: **[RESULT TO FILL IN —
-e.g. 7/10 recognized exactly]**. Where recognition fails, typed input
-produces identical solving behaviour, so the demonstration never
-depends on OCR luck.
+**Handwriting recognition accuracy:** measured with `eval_ocr.py` on
+the author's own handwriting samples (labels in `labels.csv`):
+**[RESULT TO FILL IN after running `python eval_ocr.py eval/` — e.g.
+N/10 read exactly]**. Where recognition fails, typed input produces
+identical solving behaviour, so the demonstration never depends on OCR
+luck.
 
 ## 7. Limitations
 
@@ -221,8 +229,14 @@ depends on OCR luck.
 - Equations with no closed-form solution (e.g. x + eˣ = 2) are solved
   numerically, with the approximation verified by substitution.
 - Differentiation: standard single-variable forms.
-- OCR accuracy on handwriting is the weakest link; the model is
-  pre-trained mainly on printed formulas.
+- OCR accuracy on handwriting is the weakest link: Gemini is far
+  better than pix2tex (pre-trained mainly on printed formulas) but is
+  an online service with a free-tier rate limit; pix2tex is the
+  offline fallback.
+- Input is allow-listed before `parse_expr` (which uses `eval`); this
+  is adequate for a local demo but is not a sandbox for public hosting.
+- Equations with more than three absolute values, or nested ones, are
+  reported as unsupported.
 - No integrals or limits yet.
 
 ## 8. Future Work
