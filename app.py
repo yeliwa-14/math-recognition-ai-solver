@@ -13,7 +13,7 @@ import streamlit as st
 from streamlit_drawable_canvas import st_canvas
 
 from solver import differentiate_steps, solve_any, parse
-from ocr import recognize_image
+from ocr import recognize_image, recognition_warnings
 
 st.set_page_config(page_title="Math Recognition — AI Solver", page_icon="✍️",
                    layout="centered")
@@ -49,11 +49,20 @@ def _recognize(source, blank=False):
         st.warning("Nothing to recognize yet — draw or upload an "
                    "equation first.")
         return
-    text = recognize_image(source)
+text = recognize_image(source)
     if text:
         st.session_state["expr_input"] = text
-        st.success(f"Recognized: `{text}` — you can edit it in the "
-                   "'Type it' tab before solving.")
+        problems = recognition_warnings(text)
+        if problems:
+            st.warning(
+                "⚠️ Recognized — but this looks unreliable: "
+                + "; ".join(problems)
+                + ". The model probably misread the handwriting — "
+                  "please check and fix the text in the 'Type it' tab "
+                  "before solving.")
+        else:
+            st.success(f"Recognized: `{text}` — you can edit it in the "
+                       "'Type it' tab before solving.")
     else:
         st.warning(
             "The handwriting model (pix2tex) is not installed in this "
@@ -71,7 +80,7 @@ with tab_draw:
     st.write("Draw the expression with the mouse on the board:")
     canvas = st_canvas(
         fill_color="rgba(0,0,0,0)",
-        stroke_width=4,
+        stroke_width=6,
         stroke_color="#000000",
         background_color="#FFFFFF",
         height=220,
