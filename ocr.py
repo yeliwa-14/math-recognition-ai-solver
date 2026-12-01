@@ -38,6 +38,18 @@ def _read_braced(s, i):
     raise ValueError("unbalanced braces in LaTeX")
 
 
+_FONT_WRAPPERS = {
+    "mathbb", "mathbf", "mathcal", "mathrm", "mathsf", "boldsymbol",
+    "textbf", "textit", "hat", "bar", "tilde", "vec", "dot", "ddot",
+    "overline", "underline",
+}
+_GREEK = {
+    "alpha", "beta", "gamma", "delta", "epsilon", "theta", "lambda",
+    "mu", "sigma", "phi", "omega", "Gamma", "Delta", "Theta",
+    "Lambda", "Sigma", "Phi", "Omega",
+}
+
+
 def _convert(s):
     out = []
     i = 0
@@ -62,6 +74,38 @@ def _convert(s):
             out.append(f"**({_convert(inner)})")
         elif s[i] in "{}":
             i += 1  # grouping braces vanish
+        elif s[i] == "\\":
+            # Any other LaTeX command: never let its NAME leak into the
+            # output as fake letters (that is how "\mathbb{0}" used to
+            # become the "symbol" mathbb0). Font/accent wrappers unwrap
+            # to their content, \overset/\underset keep the main
+            # (second) argument, Greek names stay as symbol names, and
+            # anything unknown is dropped (unwrapping a braced group
+            # if it has one).
+            m = re.match(r"\\([a-zA-Z]+)", s[i:])
+            if m is None:  # escaped punctuation like \, or \;
+                i += 2
+                continue
+            name = m.group(1)
+            j = i + m.end()
+            if name in ("overset", "underset"):
+                _ignored, j = _read_braced(s, j)
+                inner, j = _read_braced(s, j)
+                out.append(_convert(inner))
+            elif name in _FONT_WRAPPERS:
+                if j < len(s) and s[j] == "{":
+                    inner, j = _read_braced(s, j)
+                    out.append(_convert(inner))
+                elif j < len(s):
+                    out.append(s[j])  # single unbraced char, e.g. \hat x
+                    j += 1
+            elif name in _GREEK:
+                out.append(name.lower())
+            elif j < len(s) and s[j] == "{":
+                inner, j = _read_braced(s, j)
+                out.append(_convert(inner))
+            # else: unknown bare command — drop it entirely
+            i = j
         else:
             out.append(s[i])
             i += 1
@@ -112,6 +156,77 @@ def _preprocess(img):
     return img.crop((left, upper, right, lower))
 
 
+def _variants(img):
+    """Preprocessing variants of the cropped image. The OCR model was
+    trained mostly on typeset formulas, so freehand strokes are at the
+    edge of what it can read; bold strokes and a larger rendering give
+    it a materially better chance. Each variant is tried and the
+    validator in _pick_best keeps the most plausible reading."""
+    from PIL import Image, ImageFilter
+
+    yield img
+    gray = img.convert("L")
+    binary = gray.point(lambda p: 0 if p < 180 else 255)
+    thick = binary.filter(ImageFilter.MinFilter(3)).convert("RGB")
+    yield thick
+    big = thick.resize((thick.width * 2, thick.height * 2),
+                       Image.LANCZOS)
+    yield big
+
+
+def _candidate_score(text):
+    """Score a recognition candidate using the solver's own parser:
+    parseable beats unparseable, fewer distinct symbols beat letter
+    soup, and needless length loses. Returns None if unparseable."""
+    if not text:
+        return None
+    try:
+        from solver import parse
+        symbols = set()
+        for part in text.split(";"):
+            if "=" in part:
+                lhs, rhs = part.split("=", 1)
+                symbols |= {str(s) for s in parse(lhs).free_symbols}
+                symbols |= {str(s) for s in parse(rhs).free_symbols}
+            else:
+                symbols |= {str(s) for s in parse(part).free_symbols}
+    except Exception:
+        return None
+    return (-len(symbols), -len(text))
+
+
+def _pick_best(texts):
+    """Generate-and-test selection over OCR candidates."""
+    scored = [(_candidate_score(t), t) for t in texts if t]
+    parseable = [(s, t) for s, t in scored if s is not None]
+    if parseable:
+        return max(parseable)[1]
+    return texts[0] if texts else None
+
+
+def strip_derivative_prefix(text):
+    """Remove a leading d/dx operator from a recognized expression.
+
+    In Differentiate mode the operator is implied, and the handwritten
+    fraction d/dx is the single hardest thing on the board for the OCR
+    to read — so the app tells users to draw just the expression, and
+    if a prefix is recognized anyway it is stripped (only when the
+    remainder still parses)."""
+    import re as _re
+    m = _re.match(r"^\(\(d\)/\(d[a-z]\)\)|^\(d\)/\(d[a-z]\)", text)
+    if not m:
+        return text
+    rest = text[m.end():].lstrip("*").strip()
+    if not rest:
+        return text
+    try:
+        from solver import parse
+        parse(rest)
+    except Exception:
+        return text
+    return rest
+
+
 def recognize_image(image_data):
     """Recognize a math expression in an image.
 
@@ -133,8 +248,13 @@ def recognize_image(image_data):
     else:  # already a PIL Image
         img = image_data
     img = _preprocess(img)
-    latex = model(img)
-    return _latex_to_plain(latex)
+    texts = []
+    for variant in _variants(img):
+        try:
+            texts.append(_latex_to_plain(model(variant)))
+        except Exception:
+            continue
+    return _pick_best(texts)
 
 
 def recognition_warnings(text):
@@ -166,9 +286,8 @@ def recognition_warnings(text):
     if len(symbols) > 3:
         warnings.append(
             f"it uses {len(symbols)} different symbols "
-            f"(', '.join(sorted(symbols))) — a misread usually "
+            f"({', '.join(sorted(symbols))}) — a misread usually "
             "invents extra letters")
     if len(text) > 80:
         warnings.append("it is unusually long for one expression")
     return warnings
-    

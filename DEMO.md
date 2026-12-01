@@ -73,6 +73,15 @@ techniques from our course."
   Transformer (encoder–decoder with attention) — deep learning.
   The solvers are *symbolic* AI: they don't learn, they reason — which
   is why their steps are explainable, unlike a neural net.
+- **What if the OCR misreads my handwriting?** Three defences: the
+  model reads several preprocessed variants of the drawing and a
+  symbolic validator picks the most plausible reading
+  (generate-and-test); the
+  recognized text always lands in the type box so I can correct it
+  before solving, and a plausibility gate flags recognitions that use
+  more than three different symbols — a misread invents extra letters,
+  a real school expression doesn't — so the app warns instead of
+  confidently solving nonsense.
 - **Does it solve every equation?** Every standard family: polynomials
   of any degree, rational, radical, exponential, logarithmic,
   trigonometric, absolute-value, and linear systems — each with its

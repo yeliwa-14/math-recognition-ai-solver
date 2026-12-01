@@ -40,16 +40,27 @@ class TestImageInput(unittest.TestCase):
 
     def test_recognize_accepts_all_input_kinds(self):
         import io
+        import importlib.util
         import numpy as np
         from ocr import recognize_image
         img = self._sample()
         buf = io.BytesIO()
         img.save(buf, format="PNG")
-        # pix2tex is not installed in the test environment, so every
-        # input kind must return None instead of raising.
-        self.assertIsNone(recognize_image(np.array(img)))
-        self.assertIsNone(recognize_image(img))
-        self.assertIsNone(recognize_image(buf.getvalue()))
+        kinds = [np.array(img), img, buf.getvalue()]
+        if importlib.util.find_spec("pix2tex") is None:
+            # No OCR model installed: every input kind must degrade
+            # gracefully to None instead of raising.
+            for kind in kinds:
+                self.assertIsNone(recognize_image(kind))
+        else:
+            # With the model installed, the sample scribble may be
+            # read as something (a filled black bar reads as "I");
+            # the contract is only that every kind is accepted
+            # without raising and returns None or text.
+            for kind in kinds:
+                result = recognize_image(kind)
+                self.assertTrue(result is None
+                                or isinstance(result, str))
 
 
 class TestConverterOcrEdgeCases(unittest.TestCase):
@@ -72,3 +83,70 @@ class TestBareFunctionArgument(unittest.TestCase):
         self.assertEqual(f(r"\sin x"), "sin(x)")
         import solver
         self.assertEqual(solver.parse(f(r"\sin x")), sp.sin(solver.x))
+
+
+class TestRecognitionWarnings(unittest.TestCase):
+    def test_clean_expressions_pass(self):
+        from ocr import recognition_warnings as w
+        self.assertEqual(w("3*y^2"), [])
+        self.assertEqual(w("2*x + 3 = 11"), [])
+        self.assertEqual(w("sin(x) + cos(y)"), [])
+
+    def test_hallucinated_letters_flagged(self):
+        from ocr import recognition_warnings as w
+        garbage = ("(a**5*g*i**3*l**3*o*p**3*r**3*s*t**3*v*w*exp(3))"
+                   "/(V*k*n)")
+        self.assertTrue(w(garbage))
+
+    def test_unparseable_flagged(self):
+        from ocr import recognition_warnings as w
+        self.assertTrue(w("x +* 2"))
+
+
+class TestUnknownCommandHygiene(unittest.TestCase):
+    """LaTeX commands the converter does not know must never leak
+    their names into the output as fake letter-symbols."""
+
+    def test_mathbb_unwraps(self):
+        self.assertEqual(f(r"\mathbb{R}"), "R")
+        self.assertEqual(f(r"\frac{\mathbb{0}}{\hat{x}}"), "((0)/(x))")
+
+    def test_underset_keeps_main_argument(self):
+        self.assertEqual(f(r"\underset{n}{x}"), "x")
+
+    def test_unknown_commands_never_leak_names(self):
+        self.assertEqual(f(r"\foo{3}"), "3")
+        self.assertNotIn("mathbb", f(r"\mathbb{b}\pi"))
+        self.assertNotIn("smallsetminus",
+                         f(r"\smallsetminus x"))
+
+
+class TestBestCandidateSelection(unittest.TestCase):
+    def test_prefers_clean_parseable_candidate(self):
+        from ocr import _pick_best
+        soup = "(a**5*g*i**3*l**3*o*p**3)/(V*k*n)"
+        self.assertEqual(_pick_best([soup, "3*y**2"]), "3*y**2")
+        self.assertEqual(_pick_best(["3*y**2", soup]), "3*y**2")
+
+    def test_unparseable_loses_to_parseable(self):
+        from ocr import _pick_best
+        self.assertEqual(_pick_best(["x +* 2", "x + 2"]), "x + 2")
+
+
+class TestDerivativePrefixStrip(unittest.TestCase):
+    def test_strips_recognized_prefix(self):
+        from ocr import strip_derivative_prefix as strip
+        self.assertEqual(strip("((d)/(dx))3*y**2"), "3*y**2")
+
+    def test_leaves_other_text_alone(self):
+        from ocr import strip_derivative_prefix as strip
+        self.assertEqual(strip("2*x + 3 = 11"), "2*x + 3 = 11")
+        self.assertEqual(strip("((d)/(dx))"), "((d)/(dx))")
+
+
+class TestVariants(unittest.TestCase):
+    def test_variants_produced(self):
+        from PIL import Image
+        from ocr import _variants
+        imgs = list(_variants(Image.new("RGB", (60, 20), "white")))
+        self.assertGreaterEqual(len(imgs), 3)

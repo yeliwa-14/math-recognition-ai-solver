@@ -13,7 +13,8 @@ import streamlit as st
 from streamlit_drawable_canvas import st_canvas
 
 from solver import differentiate_steps, solve_any, parse
-from ocr import recognize_image, recognition_warnings
+from ocr import (recognize_image, recognition_warnings,
+                 strip_derivative_prefix)
 
 st.set_page_config(page_title="Math Recognition — AI Solver", page_icon="✍️",
                    layout="centered")
@@ -51,6 +52,8 @@ def _recognize(source, blank=False):
         return
     text = recognize_image(source)
     if text:
+        if mode.startswith("Differentiate"):
+            text = strip_derivative_prefix(text)
         st.session_state["expr_input"] = text
         problems = recognition_warnings(text)
         if problems:
@@ -78,9 +81,13 @@ expression = ""
 
 with tab_draw:
     st.write("Draw the expression with the mouse on the board:")
+    if mode.startswith("Differentiate"):
+        st.caption("Tip: draw only the expression (e.g. 3y²) — in "
+                   "Differentiate mode you do not need to write d/dx, "
+                   "it is already implied.")
     canvas = st_canvas(
         fill_color="rgba(0,0,0,0)",
-        stroke_width=6,
+        stroke_width=7,
         stroke_color="#000000",
         background_color="#FFFFFF",
         height=220,

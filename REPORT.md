@@ -77,6 +77,17 @@ Two engineering decisions matter for reliability:
   the identical solver.
 - Because the model was trained mostly on printed formulas, handwriting
   accuracy is limited; this is measured honestly in Section 6.
+- Recognition runs generate-and-test: the model reads several
+  preprocessing variants of the image (tight crop, bolded strokes,
+  upscaled), and a symbolic validator — the solver's own parser —
+  selects the most plausible candidate (parseable, fewest distinct
+  symbols). Only the winning candidate is offered for solving.
+- Recognized output passes a plausibility gate before solving: if the
+  parsed expression uses more than three distinct symbols, or cannot
+  be parsed at all, the app flags the recognition as unreliable and
+  asks the user to correct the text first. This catches the model's
+  worst failure mode — hallucinating strings of unrelated letters
+  from unclear strokes — instead of confidently solving nonsense.
 
 ## 4. The Solver Core
 
