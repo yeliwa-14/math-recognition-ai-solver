@@ -135,3 +135,40 @@ def recognize_image(image_data):
     img = _preprocess(img)
     latex = model(img)
     return _latex_to_plain(latex)
+
+
+def recognition_warnings(text):
+    """Plausibility check for OCR output.
+
+    pix2tex sometimes hallucinates long strings of unrelated letters
+    from unclear strokes. Real school-level expressions use very few
+    distinct symbols (usually just x, or x and y), so a recognition
+    full of different letters is almost certainly a misread. Returns a
+    list of human-readable warnings (empty = looks plausible).
+    """
+    warnings = []
+    if not text:
+        return warnings
+    try:
+        from solver import parse
+        exprs = []
+        for part in text.split(";"):
+            if "=" in part:
+                lhs, rhs = part.split("=", 1)
+                exprs += [parse(lhs), parse(rhs)]
+            else:
+                exprs.append(parse(part))
+        symbols = set()
+        for e in exprs:
+            symbols |= {str(s) for s in e.free_symbols}
+    except Exception:
+        return ["the recognized text could  not be parsed at all"]
+    if len(symbols) > 3:
+        warnings.append(
+            f"it uses {len(symbols)} different symbols "
+            f"(', '.join(sorted(symbols))) — a misread usually "
+            "invents extra letters")
+    if len(text) > 80:
+        warnings.append("it is unusually long for one expression")
+    return warnings
+    
