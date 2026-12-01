@@ -1,0 +1,2 @@
+# Optional: handwriting recognition model (Transformer OCR, ~2 GB download)
+pix2tex

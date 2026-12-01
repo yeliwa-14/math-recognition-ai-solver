@@ -1,0 +1,137 @@
+"""
+Handwritten-math OCR bridge.
+
+Uses pix2tex (LaTeX-OCR, a Transformer model trained on rendered and
+handwritten math) to turn a board drawing into LaTeX, then converts the
+LaTeX into the solver's plain-text expression format.
+
+The import is lazy: the rest of the app (typed input + solver) works
+without the heavy model installed.
+"""
+
+import io
+import re
+
+_model = None
+
+
+def _load_model():
+    global _model
+    if _model is None:
+        from pix2tex.cli import LatexOCR
+
+        _model = LatexOCR()
+    return _model
+
+
+def _read_braced(s, i):
+    """s[i] == '{' -> (content, index just past the matching '}')."""
+    assert s[i] == "{"
+    depth = 0
+    for j in range(i, len(s)):
+        if s[j] == "{":
+            depth += 1
+        elif s[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return s[i + 1:j], j + 1
+    raise ValueError("unbalanced braces in LaTeX")
+
+
+def _convert(s):
+    out = []
+    i = 0
+    while i < len(s):
+        if s.startswith("\\frac", i):
+            num, i = _read_braced(s, i + 5)
+            den, i = _read_braced(s, i)
+            out.append(f"(({_convert(num)})/({_convert(den)}))")
+        elif s.startswith("\\sqrt", i):
+            j = i + 5
+            root = None
+            if j < len(s) and s[j] == "[":  # \sqrt[n]{...}: nth root
+                k = s.index("]", j)
+                root, j = s[j + 1:k], k + 1
+            inner, i = _read_braced(s, j)
+            if root is not None:
+                out.append(f"(({_convert(inner)})**(1/({_convert(root)})))")
+            else:
+                out.append(f"sqrt({_convert(inner)})")
+        elif s[i] == "^" and i + 1 < len(s) and s[i + 1] == "{":
+            inner, i = _read_braced(s, i + 1)
+            out.append(f"**({_convert(inner)})")
+        elif s[i] in "{}":
+            i += 1  # grouping braces vanish
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def _latex_to_plain(latex: str) -> str:
+    """LaTeX -> solver-text converter. Handles nested \\frac / \\sqrt and
+    braced exponents via a brace-matching parser (a flat regex cannot)."""
+    s = latex
+    s = s.replace(r"\dfrac", r"\frac").replace(r"\tfrac", r"\frac")
+    for a, b in ((r"\left", ""), (r"\right", ""), (r"\cdot", "*"),
+                 (r"\times", "*"), (r"\div", "/"), (r"\pi", "pi")):
+        s = s.replace(a, b)
+    s = re.sub(r"\\(sin|cos|tan|log|ln|exp)\b", r"\1", s)
+    # \sin x (bare argument, no parentheses) -> sin(x): without this the
+    # converter emits "sinx", which parses as s*i*n*x.
+    s = re.sub(r"\b(sin|cos|tan|log|ln|exp)\s*([a-zA-Z0-9])", r"\1(\2)", s)
+    s = _convert(s)
+    s = s.replace("\\", "").replace(" ", "")
+    return s.strip()
+
+
+def _preprocess(img):
+    """Normalize an image for the OCR model: flatten transparency onto
+    white, then crop tightly to the ink (dark pixels) with padding.
+    Works for canvas drawings, screenshots and photos alike — the model
+    reads a tight crop far better than a mostly-empty board."""
+    from PIL import Image
+
+    if img.mode in ("RGBA", "LA", "P"):
+        bg = Image.new("RGB", img.size, "white")
+        alpha = img.convert("RGBA").split()[3]
+        bg.paste(img.convert("RGB"), mask=alpha)
+        img = bg
+    else:
+        img = img.convert("RGB")
+    gray = img.convert("L")
+    mask = gray.point(lambda p: 255 if p < 180 else 0)
+    bbox = mask.getbbox()
+    if bbox is None:
+        return img
+    pad = 12
+    left = max(0, bbox[0] - pad)
+    upper = max(0, bbox[1] - pad)
+    right = min(img.width, bbox[2] + pad)
+    lower = min(img.height, bbox[3] + pad)
+    return img.crop((left, upper, right, lower))
+
+
+def recognize_image(image_data):
+    """Recognize a math expression in an image.
+
+    Accepts a numpy array (RGBA, from the drawable canvas), a PIL
+    Image, or raw image bytes (an uploaded file). Returns a plain-text
+    expression, or None if the OCR model is not installed."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    try:
+        model = _load_model()
+    except Exception:
+        return None
+    if isinstance(image_data, (bytes, bytearray)):
+        img = Image.open(io.BytesIO(image_data))
+    elif hasattr(image_data, "astype"):  # numpy array from the canvas
+        img = Image.fromarray(image_data.astype("uint8"))
+    else:  # already a PIL Image
+        img = image_data
+    img = _preprocess(img)
+    latex = model(img)
+    return _latex_to_plain(latex)
