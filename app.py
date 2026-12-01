@@ -49,7 +49,7 @@ def _recognize(source, blank=False):
         st.warning("Nothing to recognize yet — draw or upload an "
                    "equation first.")
         return
-text = recognize_image(source)
+    text = recognize_image(source)
     if text:
         st.session_state["expr_input"] = text
         problems = recognition_warnings(text)
