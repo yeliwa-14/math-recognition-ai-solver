@@ -1,15 +1,31 @@
 # Live Demo Script — Math Recognition & Step-by-Step Solver
 
-## Before you leave home (the night before)
-- [ ] Run `run.bat` once on the presentation laptop, put your Groq (and Gemini) key
-      in `.streamlit/secrets.toml` (or Codespaces secrets), and run `install-ocr.bat` too so the
-      offline pix2tex fallback is ready if the classroom Wi-Fi dies.
-      **Do not** rely on classroom internet for installation.
+## Before you leave home (the night before — updated for v9, 2 Dec 2026)
+- [ ] The app is already on GitHub main as v9 (Groq-first, Grok removed,
+      128/128 tests) and was verified live in the Codespace. To (re)start
+      it from any Codespace, run one command in the terminal:
+      `./start.sh` — it installs the light libraries, installs pix2tex
+      automatically if missing (~2 GB, first run only; if the download
+      fails it still starts the app with a warning), frees port 8501,
+      and starts the app on http://localhost:8501.
+      (On a Windows laptop instead: `run.bat` + `install-ocr.bat`.)
+- [ ] Keys are already saved as Codespaces secrets (`GROQ_API_KEY`,
+      `GEMINI_API_KEY`) — do not re-enter them. Just check the sidebar
+      panel shows **Groq (key set)** and the order
+      **Groq → Gemini → pix2tex**.
+- [ ] Gemini's free daily quota ran out today (429) but resets tomorrow
+      morning (3 Dec, presentation day). It does not matter for the
+      demo: **Groq is the primary engine now**, so recognition works
+      even if Gemini is still rate-limited.
 - [ ] Open the app and solve the three demo examples below once, so the
       model and the app are warm.
 - [ ] Keep this fallback ready: if handwriting recognition misreads,
       smile and type the expression — the solver (the actual AI of the
       project) is identical either way.
+- [ ] Still open: the OCR accuracy number in REPORT.md §6
+      (`[RESULT TO FILL IN]`) — send the 10 handwritten photos
+      (see `eval/README.md`) and run `python eval_ocr.py eval/`
+      from the Codespace to fill it in before the presentation.
 
 ## The 2-minute flow
 
@@ -22,8 +38,8 @@ techniques from our course."
    on the board → Recognize → the expression appears typeset.
    (Backup input: the **Upload an image** tab takes a photo/screenshot
    of an equation through the same OCR.)
-   *Say:* "A vision model (Gemini) converts the handwriting to LaTeX —
-   with a second free cloud engine (Groq) behind it, and an offline
+   *Say:* "A vision model (Groq) converts the handwriting to LaTeX —
+   with Gemini as the free cloud fallback behind it, and an offline
    Transformer OCR (LaTeX-OCR) that runs only if the cloud engines
    produce nothing at all."
 2. **Explain with AI** → the steps appear.
@@ -75,7 +91,7 @@ techniques from our course."
   constant-multiple, Pow → power/chain, function → chain), applies it,
   and recurses on the children — forward chaining over the tree.
 - **Where is the learning part?** The recognizer is a trained
-  vision Transformer model (Gemini, with Groq behind it and pix2tex
+  vision Transformer model (Groq primary, Gemini as fallback, pix2tex
   as an offline last resort) — deep learning.
   The solvers are *symbolic* AI: they don't learn, they reason — which
   is why their steps are explainable, unlike a neural net.
@@ -88,8 +104,8 @@ techniques from our course."
   more than three different symbols — a misread invents extra letters,
   a real school expression doesn't — so the app warns instead of
   confidently solving nonsense. There is also a "Try another engine"
-  button that re-reads the same drawing with the next engine (Gemini,
-  then the offline model) without drawing it again.
+  button that re-reads the same drawing with the next engine in the
+  chain (Groq → Gemini → pix2tex) without drawing it again.
 - **Can it differentiate with respect to other variables?** Yes —
   x, y or t can be picked in the sidebar, and if the expression
   clearly uses a different single variable (like 3t²) the app
