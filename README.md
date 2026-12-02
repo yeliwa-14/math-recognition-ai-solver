@@ -40,9 +40,9 @@ streamlit run app.py
 Engines are tried in this order; the next one is used when an engine has
 no key, fails, times out, or returns something the solver cannot parse:
 
-1. **Gemini** — free key from Google AI Studio → `GEMINI_API_KEY`.
-2. **Groq** — free key from console.groq.com (free tier, no card) →
+1. **Groq** — free key from console.groq.com (free tier, no card) →
    `GROQ_API_KEY`.
+2. **Gemini** — free key from Google AI Studio → `GEMINI_API_KEY`.
 3. **pix2tex** — offline, no key (`install-ocr.bat`, ~2 GB). Last
    resort only: it runs when every cloud engine produced nothing at
    all, and never overrules a cloud reading.

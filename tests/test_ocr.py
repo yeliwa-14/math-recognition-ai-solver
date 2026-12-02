@@ -363,25 +363,25 @@ class TestChainBehaviour(_NoKeysMixin, unittest.TestCase):
         self.assertEqual(_clean_latex("UNREADABLE"), "")
         self.assertEqual(_clean_latex(" unreadable. "), "")
 
-    def test_chain_gemini_ok_groq_never_called(self):
+    def test_chain_groq_ok_gemini_never_called(self):
         import ocr
         from unittest import mock
-        with mock.patch.object(ocr, "_gemini_latex",
+        with mock.patch.object(ocr, "_groq_latex",
                                return_value=("3y^{2}", None)), \
-             mock.patch.object(ocr, "_groq_latex") as groq:
+             mock.patch.object(ocr, "_gemini_latex") as gem:
             res = ocr.recognize(self._img())
-        self.assertEqual((res.text, res.engine), ("3y**(2)", "gemini"))
-        groq.assert_not_called()
+        self.assertEqual((res.text, res.engine), ("3y**(2)", "groq"))
+        gem.assert_not_called()
 
-    def test_chain_unparseable_gemini_answer_gets_a_second_opinion(self):
+    def test_chain_unparseable_groq_answer_gets_a_second_opinion(self):
         import ocr
         from unittest import mock
-        with mock.patch.object(ocr, "_gemini_latex",
+        with mock.patch.object(ocr, "_groq_latex",
                                return_value=(r"x \pm 1", None)), \
-             mock.patch.object(ocr, "_groq_latex",
+             mock.patch.object(ocr, "_gemini_latex",
                                return_value=("x+1", None)):
             res = ocr.recognize(self._img())
-        self.assertEqual((res.text, res.engine), ("x+1", "groq"))
+        self.assertEqual((res.text, res.engine), ("x+1", "gemini"))
 
     def test_unparseable_cloud_answers_do_not_fall_through_to_pix2tex(self):
         """Product rule (user, 2026-12-02): pix2tex runs ONLY when every
@@ -399,47 +399,47 @@ class TestChainBehaviour(_NoKeysMixin, unittest.TestCase):
                                return_value=fake) as load:
             res = ocr.recognize(self._img())
         load.assert_not_called()
-        self.assertEqual(res.engine, "gemini")
+        self.assertEqual(res.engine, "groq")
         self.assertTrue(res.doubtful)
         self.assertIn("uparrow", res.dropped)
 
     def test_uparrow_case_without_pix2tex_is_flagged_doubtful(self):
         import ocr
         from unittest import mock
-        with mock.patch.object(ocr, "_gemini_latex",
+        with mock.patch.object(ocr, "_groq_latex",
                                return_value=(r"3y^{\uparrow}", None)), \
-             mock.patch.object(ocr, "_groq_latex",
+             mock.patch.object(ocr, "_gemini_latex",
                                return_value=(None, None)), \
              mock.patch.object(ocr, "_load_model", side_effect=ImportError):
             res = ocr.recognize(self._img())
         self.assertTrue(res.doubtful)
-        self.assertEqual(res.engine, "gemini")
+        self.assertEqual(res.engine, "groq")
         self.assertIn("uparrow", res.dropped)
 
     def test_doubtful_cloud_answer_kept_and_pix2tex_not_consulted(self):
         import ocr
         from unittest import mock
         bad = mock.Mock(return_value=r"\foo{@}")
-        with mock.patch.object(ocr, "_gemini_latex",
+        with mock.patch.object(ocr, "_groq_latex",
                                return_value=(r"x \pm 1", None)), \
-             mock.patch.object(ocr, "_groq_latex",
+             mock.patch.object(ocr, "_gemini_latex",
                                return_value=(None, None)), \
              mock.patch.object(ocr, "_load_model",
                                return_value=bad) as load:
             res = ocr.recognize(self._img())
         load.assert_not_called()
-        self.assertEqual((res.text, res.engine), ("x±1", "gemini"))
+        self.assertEqual((res.text, res.engine), ("x±1", "groq"))
         self.assertTrue(res.doubtful)
 
     def test_dropped_symbols_also_trigger_the_next_engine(self):
         import ocr
         from unittest import mock
-        with mock.patch.object(ocr, "_gemini_latex",
+        with mock.patch.object(ocr, "_groq_latex",
                                return_value=(r"\foo{3}+x", None)), \
-             mock.patch.object(ocr, "_groq_latex",
+             mock.patch.object(ocr, "_gemini_latex",
                                return_value=("3+x", None)):
             res = ocr.recognize(self._img())
-        self.assertEqual((res.text, res.engine), ("3+x", "groq"))
+        self.assertEqual((res.text, res.engine), ("3+x", "gemini"))
         self.assertFalse(res.doubtful)
 
     def test_prompt_explains_superscripts(self):
@@ -471,13 +471,13 @@ class TestChainBehaviour(_NoKeysMixin, unittest.TestCase):
         started = time.time()
         with mock.patch.object(ocr, "OCR_TIMEOUT", 0.1), \
              mock.patch.object(ocr, "_OCR_GRACE", 0.0), \
-             mock.patch.object(ocr, "_gemini_latex", side_effect=slow), \
-             mock.patch.object(ocr, "_groq_latex",
+             mock.patch.object(ocr, "_groq_latex", side_effect=slow), \
+             mock.patch.object(ocr, "_gemini_latex",
                                return_value=("x+1", None)):
             res = ocr.recognize(self._img())
         self.assertLess(time.time() - started, 1.5)  # did not wait 2 s
-        self.assertEqual((res.text, res.engine), ("x+1", "groq"))
-        self.assertIn("timed out", res.gemini_error)
+        self.assertEqual((res.text, res.engine), ("x+1", "gemini"))
+        self.assertIn("timed out", res.groq_error)
 
     def test_cloud_image_is_downscaled(self):
         from PIL import Image
@@ -592,16 +592,16 @@ class TestGroqEngine(_NoKeysMixin, unittest.TestCase):
         body = json.loads(req.data)
         self.assertEqual(body["model"], ocr.DEFAULT_GROQ_MODELS[0])
 
-    def test_chain_gemini_down_groq_used(self):
+    def test_chain_groq_down_gemini_used(self):
         import ocr
         from unittest import mock
-        with mock.patch.object(ocr, "_gemini_latex",
-                               return_value=(None, "gemini: HTTP 429")), \
-             mock.patch.object(ocr, "_groq_latex",
+        with mock.patch.object(ocr, "_groq_latex",
+                               return_value=(None, "groq: HTTP 429")), \
+             mock.patch.object(ocr, "_gemini_latex",
                                return_value=("x^{2}-4=0", None)):
             res = ocr.recognize(self._img())
-        self.assertEqual((res.text, res.engine), ("x**(2)-4=0", "groq"))
-        self.assertEqual(res.gemini_error, "gemini: HTTP 429")
+        self.assertEqual((res.text, res.engine), ("x**(2)-4=0", "gemini"))
+        self.assertEqual(res.groq_error, "groq: HTTP 429")
 
     def test_available_engines_reports_groq(self):
         import os

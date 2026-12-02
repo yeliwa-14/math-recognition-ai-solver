@@ -1,7 +1,7 @@
 # Live Demo Script — Math Recognition & Step-by-Step Solver
 
 ## Before you leave home (the night before)
-- [ ] Run `run.bat` once on the presentation laptop, put your Gemini (and Groq) key
+- [ ] Run `run.bat` once on the presentation laptop, put your Groq (and Gemini) key
       in `.streamlit/secrets.toml` (or Codespaces secrets), and run `install-ocr.bat` too so the
       offline pix2tex fallback is ready if the classroom Wi-Fi dies.
       **Do not** rely on classroom internet for installation.
@@ -88,7 +88,7 @@ techniques from our course."
   more than three different symbols — a misread invents extra letters,
   a real school expression doesn't — so the app warns instead of
   confidently solving nonsense. There is also a "Try another engine"
-  button that re-reads the same drawing with the next engine (Groq,
+  button that re-reads the same drawing with the next engine (Gemini,
   then the offline model) without drawing it again.
 - **Can it differentiate with respect to other variables?** Yes —
   x, y or t can be picked in the sidebar, and if the expression

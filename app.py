@@ -7,7 +7,7 @@ produced by:
   * a rule-based EXPERT SYSTEM (differentiation), or
   * an A* SEARCH (equation solving).
 
-Handwriting is read by Gemini first, then Groq; the offline
+Handwriting is read by Groq first, then Gemini; the offline
 pix2tex model runs only if every cloud engine produced nothing
 at all.
 """
@@ -76,14 +76,14 @@ if DIFF:
 with st.sidebar.expander("Handwriting engines", expanded=False):
     eng = available_engines()
     st.markdown(
-        f"{'🟢' if eng['gemini'] else '⚪'} **Gemini** "
-        f"{'(key set)' if eng['gemini'] else '(no GEMINI_API_KEY)'}\n\n"
         f"{'🟢' if eng['groq'] else '⚪'} **Groq** "
         f"{'(key set)' if eng['groq'] else '(no GROQ_API_KEY)'}\n\n"
+        f"{'🟢' if eng['gemini'] else '⚪'} **Gemini** "
+        f"{'(key set)' if eng['gemini'] else '(no GEMINI_API_KEY)'}\n\n"
         f"{'🟢' if eng['pix2tex'] else '⚪'} **pix2tex** "
         f"{'(offline, installed)' if eng['pix2tex'] else '(not installed)'}"
     )
-    st.caption("Order: Gemini → Groq → pix2tex. The next engine "
+    st.caption("Order: Groq → Gemini → pix2tex. The next engine "
                "is used when one is missing, fails, times out, or "
                "returns something that cannot be parsed — except "
                "pix2tex, which runs only when every cloud engine "
@@ -93,7 +93,7 @@ st.sidebar.markdown("---")
 st.sidebar.markdown(
     "**How it works**\n"
     "- Input: draw with the mouse, upload an image, or type — a "
-    "vision model (Gemini, then Groq) reads handwriting, "
+    "vision model (Groq, then Gemini) reads handwriting, "
     "with an offline Transformer OCR (pix2tex) kept as a last resort "
     "that runs only if every cloud engine produced nothing.\n"
     "- Differentiation: a rule-based **expert system** fires calculus "
@@ -237,7 +237,7 @@ with tab_upload:
 # that has not read it yet — no need to draw the equation again.
 if st.session_state.get("last_image") is not None:
     _eng_now = available_engines()
-    _remaining = [e for e in ("gemini", "groq", "pix2tex")
+    _remaining = [e for e in ("groq", "gemini", "pix2tex")
                   if _eng_now.get(e)
                   and e not in st.session_state.get("tried_engines", [])]
     if _remaining:

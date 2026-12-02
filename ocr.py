@@ -1,9 +1,9 @@
 """
 Handwritten-math OCR bridge.
 
-Primary engine: Gemini Flash vision (free tier, needs GEMINI_API_KEY),
-which reads freehand math far better than a typeset-trained model.
-Second: Groq (free tier, GROQ_API_KEY).
+Primary engine: Groq (free tier, GROQ_API_KEY) — in this project's
+live tests it read freehand math the most reliably. Second: Gemini
+Flash vision (free tier, GEMINI_API_KEY).
 Last resort: pix2tex (LaTeX-OCR, a local Transformer) — it runs ONLY
 when every cloud engine produced nothing at all (no key, failure,
 timeout, unreadable): its readings are far less accurate, so it never
@@ -576,7 +576,7 @@ def recognize(image_data, engines=None) -> OcrResult:
 
     Accepts a numpy array (RGBA, from the drawable canvas), a PIL
     Image, or raw image bytes (an uploaded file). Tries the cloud
-    engines in order (Gemini, Groq), then — only if they all
+    engines in order (Groq, Gemini), then — only if they all
     produced nothing — the local pix2tex model, and returns an
     OcrResult (never raises, never touches shared state).
 
@@ -597,13 +597,13 @@ def recognize(image_data, engines=None) -> OcrResult:
         res.error = "image_error"
         return res
 
-    # 1) cloud engines in order: Gemini, then Groq. A cloud
+    # 1) cloud engines in order: Groq, then Gemini. A cloud
     #    answer that parses and has no dropped symbols is accepted at
     #    once; one that does not is kept as a fallback while the next
     #    engine is tried.
     cimg = _cloud_image(img)
     first_doubtful = None  # (text, engine, dropped)
-    cloud_chain = (("gemini", _gemini_latex), ("groq", _groq_latex))
+    cloud_chain = (("groq", _groq_latex), ("gemini", _gemini_latex))
     if engines is not None:
         cloud_chain = tuple(p for p in cloud_chain if p[0] in engines)
     for name, fn in cloud_chain:
