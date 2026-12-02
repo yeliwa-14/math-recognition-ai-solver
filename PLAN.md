@@ -57,7 +57,7 @@ the full step-by-step solution.
 - [x] Streamlit UI: canvas + expression display + steps panel
 - [x] OCR: Gemini vision (primary) + pix2tex (offline fallback) +
       typed-input fallback; structured failure reasons
-- [x] Code-audit fixes F-01..F-11 with regression tests (93 tests)
+- [x] Code-audit fixes F-01..F-11 with regression tests (119 tests; second-review items N-01..N-07 addressed; Grok engine + UI polish added)
 - [ ] Integrals + limits modules (same expert-system pattern)
 - [ ] Report + presentation
 

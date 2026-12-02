@@ -33,13 +33,27 @@ streamlit run app.py
 
 ### Enabling handwriting recognition
 
-Get a free key from Google AI Studio, then either set the environment
-variable `GEMINI_API_KEY`, or create `.streamlit/secrets.toml` with
-`GEMINI_API_KEY = "your-key"` (that folder is git-ignored — never commit
-the key). Optional `GEMINI_MODEL` overrides the model name. Without a key
-the app falls back to local pix2tex.
+Engines are tried in this order; the next one is used when an engine has
+no key, fails, times out, or returns something the solver cannot parse:
 
-Copy `secrets.example.toml` to `.streamlit/secrets.toml` as a template.
+1. **Gemini** — free key from Google AI Studio → `GEMINI_API_KEY`.
+2. **Grok (xAI)** — key from console.x.ai → `XAI_API_KEY`. Check the xAI
+   console for the credits your account actually has; free allowances
+   change.
+3. **pix2tex** — offline, no key (`install-ocr.bat`, ~2 GB).
+
+Give the keys as environment variables (in **GitHub Codespaces**: Settings →
+Secrets → Codespaces, then restart the codespace) or in
+`.streamlit/secrets.toml` (copy `secrets.example.toml`; only `secrets.toml`
+is git-ignored — never commit a key). Optional `GEMINI_MODEL` / `XAI_MODEL`
+(one name, or a comma-separated list tried in order) override the defaults
+(`gemini-3.5-flash-lite` → `gemini-2.5-flash-lite`; `grok-4.7` → `grok-4`;
+`gemini-2.5-flash` was retired on 2026-12-01). Model names change often —
+check the providers' model pages before the demo. `OCR_TIMEOUT` (seconds,
+default 25) limits how long one cloud call may take. The sidebar's
+"Handwriting engines" panel shows which engines are configured.
+
+Colours and server settings live in `.streamlit/config.toml` (committed).
 
 Without any OCR engine the app still works fully with typed input —
 the drawing tab simply tells you the model is not installed.
@@ -63,7 +77,7 @@ the drawing tab simply tells you the model is not installed.
 python -m unittest discover -s tests -v
 ```
 
-93 tests (55 solver + 38 OCR): differentiation vs SymPy (including the implicit case and a
+119 tests (68 solver + 51 OCR): differentiation vs SymPy (including the implicit case and a
 named quotient rule), A\* solutions, heuristic admissibility and path
 optimality against brute-force BFS on 10 hand-picked equations plus
 150 randomized ones, and the universal solver — cubic factoring,
@@ -83,7 +97,7 @@ unified verification, LaTeX `\\pm` / `\\neq` / `\\sin 2x`).
 - `app.py` — Streamlit UI (drawing board, modes, steps panel)
 - `solver.py` — expert system + A\* solver (the core; unit-tested)
 - `ocr.py` — Gemini-first / pix2tex-fallback OCR bridge + LaTeX→text converter
-- `eval_ocr.py` — measures real handwriting accuracy on your own images
+- `eval_ocr.py` + `eval/` — measures real handwriting accuracy on your own images (see `eval/README.md`)
 - `tests/` — unit tests (solver + OCR converter)
 - `PLAN.md` — architecture and algorithm mapping
 - `DEMO.md` — live-presentation script and expected questions
@@ -91,8 +105,9 @@ unified verification, LaTeX `\\pm` / `\\neq` / `\\sin 2x`).
 
 ## Security note
 
-User text is validated by an allow-list (digits, letters, `+ - * / ^ ( ) | !`,
-known math functions only) before it reaches SymPy's `parse_expr`, which
+User text is validated by an allow-list (digits, letters, `+ - * / ^ ( ) | !`;
+every called name must be a known math function or a plain one-letter symbol,
+so `N(1)`, `S(1)`, `__import__(...)` are rejected) before it reaches SymPy's `parse_expr`, which
 uses `eval` internally. That is enough for a local demo; it is not a
 sandbox, so do not expose the app to untrusted users on the internet
 without a stricter parser.

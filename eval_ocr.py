@@ -41,12 +41,17 @@ def main(folder):
     rows = list(csv.DictReader(open(folder / "labels.csv", encoding="utf-8")))
     ok = 0
     for row in rows:
-        got = ocr.recognize_image((folder / row["filename"]).read_bytes())
+        path = folder / row["filename"]
+        if not path.exists():
+            print(f"MISSING {row['filename']} (counted as wrong)")
+            continue
+        res = ocr.recognize(path.read_bytes())
+        got = res.text
         good = bool(got) and _same(got, row["expected"])
         ok += good
         print(f"{'OK ' if good else 'BAD'} {row['filename']:<18} "
               f"expected={row['expected']!r:<24} got={got!r} "
-              f"[{ocr.last_engine or ocr.last_error}]")
+              f"[{res.engine or res.error}]")
     print(f"\nAccuracy: {ok}/{len(rows)} = {100 * ok / max(1, len(rows)):.0f}%")
 
 

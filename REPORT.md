@@ -38,7 +38,7 @@ explanation the student sees *is* the algorithm's own trace.
 ## 2. System Architecture
 
 ```
-Draw / Type ──► OCR (Gemini vision → pix2tex fallback) ──► LaTeX
+Draw / Type ──► OCR (Gemini → Grok → pix2tex fallback chain) ──► LaTeX
                                                    │
                                         LaTeX→text converter
                                         (brace-matching parser)
@@ -58,12 +58,12 @@ Draw / Type ──► OCR (Gemini vision → pix2tex fallback) ──► LaTeX
 | Expert systems (knowledge base + inference engine) | Differentiation rules and the engine that fires them |
 | Informed search — A\* | Solving linear equations; the search path is the explanation |
 | Heuristic design & admissibility | The equation-distance heuristic (Section 4.2) |
-| Deep learning / Transformers | Handwriting recognition (Gemini vision; pix2tex LaTeX-OCR fallback) |
+| Deep learning / Transformers | Handwriting recognition (Gemini vision, Grok as second cloud engine, pix2tex LaTeX-OCR offline fallback) |
 | Symbolic computation | SymPy for parsing and answer verification only |
 
 ## 3. Handwriting Recognition
 
-Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **pix2tex (LaTeX-OCR)** as an offline fallback. pix2tex is a pre-trained
+Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **Grok (xAI)** as a second cloud engine and **pix2tex (LaTeX-OCR)** as an offline fallback; an engine is skipped when it has no key, fails, times out, or returns text the solver cannot parse. pix2tex is a pre-trained
 encoder–decoder Transformer that maps an image of a formula to LaTeX.
 Its output is converted to the solver's input syntax by a small
 brace-matching parser that handles nested fractions, square roots,
@@ -182,7 +182,7 @@ into the original equation** before it is reported.
 
 ## 6. Testing and Results
 
-The project ships with a unit-test suite (93 tests, all passing: 55 solver + 38 OCR):
+The project ships with a unit-test suite (119 tests, all passing: 68 solver + 51 OCR):
 
 - **Differentiation:** 7 test cases (8 checks) compared symbolically
   against SymPy, including implicit differentiation, chain, product,
@@ -214,7 +214,12 @@ The project ships with a unit-test suite (93 tests, all passing: 55 solver + 38 
   accepted outside the real domain, 2×2 systems crashing, free symbols
   treated as functions, wrong radical steps, several absolute values,
   verification not applied on every path, LaTeX symbols silently
-  dropped). Each was fixed and has its own regression test.
+  dropped). A second review then found more (symbolic parameters
+  wrongly rejected by the new verifier, interval solutions of
+  absolute-value equations shown as two points, multi-symbol function
+  arguments such as `\\sin xy`, one-letter function calls like `N(1)`,
+  OCR status kept in shared globals, a retired default Gemini model).
+  Each was fixed and has its own regression test.
 
 **Handwriting recognition accuracy:** measured with `eval_ocr.py` on
 the author's own handwriting samples (labels in `labels.csv`):

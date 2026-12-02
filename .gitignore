@@ -1,4 +1,10 @@
 .venv/
 __pycache__/
 *.pyc
-.streamlit/
+# keep theme/config committed; only the secrets stay private
+.streamlit/secrets.toml
+
+
+
+
+

@@ -1,0 +1,11 @@
+filename,expected
+img01.png,2*x + 3 = 11
+img02.png,5*x - 7 = 3*x + 9
+img03.png,x^2 + 5*x + 6 = 0
+img04.png,3*y^2
+img05.png,sin(x^2)
+img06.png,sqrt(x + 3) = x - 3
+img07.png,log(x) = 2
+img08.png,|x - 2| = 3
+img09.png,2^x = 16
+img10.png,x/2 + 1 = 5

@@ -1,8 +1,8 @@
 # Live Demo Script — Math Recognition & Step-by-Step Solver
 
 ## Before you leave home (the night before)
-- [ ] Run `run.bat` once on the presentation laptop, put your Gemini key
-      in `.streamlit/secrets.toml`, and run `install-ocr.bat` too so the
+- [ ] Run `run.bat` once on the presentation laptop, put your Gemini (and Grok) key
+      in `.streamlit/secrets.toml` (or Codespaces secrets), and run `install-ocr.bat` too so the
       offline pix2tex fallback is ready if the classroom Wi-Fi dies.
       **Do not** rely on classroom internet for installation.
 - [ ] Open the app and solve the three demo examples below once, so the

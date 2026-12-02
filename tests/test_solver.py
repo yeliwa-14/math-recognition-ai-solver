@@ -372,5 +372,93 @@ class TestAuditRegressions(unittest.TestCase):
         self.assertIn("rejected", "\n".join(steps))
 
 
+
+class TestReviewTwoRegressions(unittest.TestCase):
+    """Second review (N-01, N-02, N-04): fixes must not regress."""
+
+    # N-01: absolute-value equations whose solution is an interval
+    def test_n01_interval_solution(self):
+        steps, sol = solve_any("abs(x) + abs(x-1) = 1")
+        self.assertEqual(sol, sp.Interval(0, 1))
+        self.assertIn("Solution: 0 ≤ x and x ≤ 1", steps[-1])
+
+    def test_n01_interval_other_position(self):
+        _, sol = solve_any("abs(x-1) + abs(x+1) = 2")
+        self.assertEqual(sol, sp.Interval(-1, 1))
+
+    def test_n01_points_interval_free_and_empty(self):
+        _, pts = solve_any("abs(x) + abs(x-1) = 3")
+        self.assertEqual(pts, {2, -1})
+        _, none = solve_any("abs(x) + abs(x-1) = 0")
+        self.assertEqual(none, set())
+
+    def test_n01_interval_is_verified_by_sampling(self):
+        steps, _ = solve_any("abs(x) + abs(x-1) = 1")
+        self.assertTrue(any(s.startswith("Verification: sample points")
+                            for s in steps))
+
+    # N-02: symbolic parameters must not be rejected by verification
+    def test_n02_symbolic_parameters_are_kept(self):
+        a = sp.Symbol("a")
+        _, sol = solve_any("x + a = 5")
+        self.assertEqual(sol, {5 - a})
+        _, sol = solve_any("a*x = 5")
+        self.assertEqual(sol, {5 / a})
+
+    def test_n02_wrong_symbolic_answer_is_still_rejected(self):
+        from solver import _final_verify
+        a = sp.Symbol("a")
+        steps, sol = _final_verify(
+            "x + a = 5", ["Start", "Solution: x = 4 - a"], {4 - a})
+        self.assertEqual(sol, set())
+
+    def test_n02_parametric_quadratic_is_a_clear_error(self):
+        with self.assertRaises(ValueError):
+            solve_any("x^2 = a")
+
+    # N-04: EVERY called name must be allow-listed (or a plain letter)
+    def test_n04_sympy_single_letter_functions_rejected(self):
+        from solver import parse
+        for bad in ["N(1)", "S(1)", "Q(1)", "O(1)", "I(2)", "E(1)"]:
+            with self.assertRaises(ValueError, msg=bad):
+                parse(bad)
+
+    def test_n04_plain_implicit_multiplication_still_works(self):
+        from solver import parse
+        for ok in ["x(x+1)", "2x(x+1)", "a(b+c)", "sin(x)", "3(x+1)"]:
+            parse(ok)
+
+
+
+class TestDisplayHelpers(unittest.TestCase):
+    """The UI must never show '6dy/dxy**2' (Markdown ate the asterisks and
+    the dy/dx placeholder was glued to the next factor)."""
+
+    def test_implicit_result_reads_unambiguously(self):
+        from solver import pretty_text
+        _, r = differentiate_steps("2*y^3")
+        self.assertEqual(pretty_text(str(r)), "6·(dy/dx)·y^2")
+
+    def test_no_raw_markdown_operators_in_steps(self):
+        from solver import pretty_text
+        steps, _ = differentiate_steps("2*y^3")
+        for s in steps:
+            shown = pretty_text(s)
+            self.assertNotIn("*", shown)
+            self.assertNotIn("dy/dx·", shown.replace("(dy/dx)·", ""))
+
+    def test_latex_uses_a_real_fraction(self):
+        from solver import result_latex
+        _, r = differentiate_steps("2*y^3")
+        tex = result_latex(r)
+        self.assertIn(r"\frac{dy}{dx}", tex)
+        self.assertEqual(tex, r"6 \frac{dy}{dx} y^{2}")
+
+    def test_plain_results_are_unchanged_apart_from_operators(self):
+        from solver import pretty_text, result_latex
+        self.assertEqual(pretty_text("2*x**3 + 1"), "2·x^3 + 1")
+        self.assertEqual(result_latex(sp.sin(x) ** 2), r"\sin^{2}{\left(x \right)}")
+
+
 if __name__ == "__main__":
     unittest.main()

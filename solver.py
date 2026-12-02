@@ -52,6 +52,26 @@ _ALLOWED_FUNCS = {
 _ALLOWED_CHARS = re.compile(r"^[A-Za-z0-9\s+\-*/^().,|!]*$")
 
 
+# One-letter names that SymPy itself defines (E, I, N, O, Q, S ...): calling
+# them (e.g. N(1), S(1)) runs SymPy code, so they are NOT plain symbols.
+_SYMPY_SINGLE = {n for n in dir(sp) if len(n) == 1}
+
+
+def _call_is_safe(name):
+    """A name directly followed by '(' is either an allow-listed math
+    function, or a plain one-letter symbol being multiplied (x(x+1)),
+    optionally glued to a function (xsin(x) = x*sin(x))."""
+    if name in _ALLOWED_FUNCS:
+        return True
+    if len(name) == 1:
+        return name not in _SYMPY_SINGLE
+    for fn in sorted(_ALLOWED_FUNCS, key=len, reverse=True):
+        if name.endswith(fn):
+            prefix = name[:-len(fn)]
+            return all(c not in _SYMPY_SINGLE for c in prefix)
+    return False
+
+
 def _check_safe(text):
     """Reject anything that is not plain math before it reaches eval().
 
@@ -65,10 +85,8 @@ def _check_safe(text):
     if re.search(r"\.\s*[A-Za-z]", text):
         raise ValueError("the expression contains an unsupported '.'")
     for name in re.findall(r"([A-Za-z]+)\s*\(", text):
-        if len(name) > 1 and name not in _ALLOWED_FUNCS:
+        if not _call_is_safe(name):
             raise ValueError(f"unsupported function '{name}'")
-
-
 
 
 def _expand_factorials(text):
@@ -79,7 +97,6 @@ def _expand_factorials(text):
     text = re.sub(r"\(([^()]+)\)!", r"factorial(\1)", text)
     text = re.sub(r"([A-Za-z]|\d+(?:\.\d+)?)!", r"factorial(\1)", text)
     return text
-
 
 
 def parse(text):
@@ -445,22 +462,57 @@ def solve_equation_astar(equation_text, max_nodes=5000):
 y, z = sp.symbols("y z")
 
 
-def _holds(lhs, rhs, var, val):
-    """True if var = val satisfies lhs = rhs in the intended domain.
+_SAMPLES = (sp.Rational(2), sp.Rational(3, 2), sp.Rational(7, 3))
 
-    A REAL candidate must make both sides real numbers: if a side comes
-    out complex (log of a negative, sqrt of a negative...) the candidate
-    is outside the real domain and is rejected. Non-real candidates
-    (e.g. x = i for x^2 + 1 = 0) are judged by substitution alone."""
+
+def _numeric_ok(l, r, v):
+    """True/False if both sides evaluate to numbers; None if they cannot
+    be evaluated (division by zero, leftover symbols...)."""
     try:
-        l = complex(sp.N(lhs.subs(var, val), 15))
-        r = complex(sp.N(rhs.subs(var, val), 15))
-        v = complex(sp.N(val, 15))
+        l = complex(sp.N(l, 15))
+        r = complex(sp.N(r, 15))
+        v = complex(sp.N(v, 15))
     except Exception:
-        return False
+        return None
+    if any(c != c for c in (l, r, v)):  # NaN
+        return None
+    # A REAL candidate must make both sides real numbers: a complex side
+    # (log of a negative, sqrt of a negative ...) means it is outside the
+    # real domain. Non-real candidates (x = i for x^2+1 = 0) are judged by
+    # substitution alone.
     if abs(v.imag) < 1e-12 and (abs(l.imag) > 1e-9 or abs(r.imag) > 1e-9):
         return False
     return abs(l - r) < 1e-6
+
+
+def _holds(lhs, rhs, var, val):
+    """True if var = val satisfies lhs = rhs in the intended domain.
+
+    Numeric candidates are checked by substitution with the real-domain
+    rule above. Candidates that still contain symbolic parameters (e.g.
+    x = 5 - a for x + a = 5) are checked symbolically (simplify == 0)
+    and, failing that, at several sample values of the parameters."""
+    try:
+        val = sp.sympify(val)
+        l, r = lhs.subs(var, val), rhs.subs(var, val)
+    except Exception:
+        return False
+    syms = sorted(l.free_symbols | r.free_symbols | val.free_symbols,
+                  key=str)
+    if not syms:
+        return _numeric_ok(l, r, val) is True
+    try:
+        if sp.simplify(l - r) == 0:
+            return True
+    except Exception:
+        pass
+    verdicts = []
+    for k in range(3):
+        sub = {s_: _SAMPLES[(k + i) % 3] for i, s_ in enumerate(syms)}
+        verdicts.append(_numeric_ok(l.subs(sub), r.subs(sub),
+                                    val.subs(sub)))
+    known = [v for v in verdicts if v is not None]
+    return bool(known) and all(known)
 
 
 def _verify(lhs, rhs, sols):
@@ -776,8 +828,43 @@ def _solve_trig_steps(lhs, rhs):
     return steps, set(roots)
 
 
+_DERIV_SYM = re.compile(r"^d([A-Za-z])/d([A-Za-z])$")
+
+
+def pretty_text(text):
+    """Display form of solver text for the UI: no raw ** / * (Markdown
+    eats them) and the implicit-derivative placeholder is parenthesised,
+    so `6*y**2*dy/dx` reads as 6·y^2·(dy/dx) instead of 6 dy / dx y."""
+    text = re.sub(r"(?<![\w(])d([A-Za-z])/d([A-Za-z])(?![\w)])",
+                  r"(d\1/d\2)", str(text))
+    return text.replace("**", "^").replace("*", "·")
+
+
+def result_latex(expr):
+    """LaTeX for a result, typesetting the placeholder as \\frac{dy}{dx}."""
+    sub = {}
+    for sym in getattr(expr, "free_symbols", ()):
+        m = _DERIV_SYM.match(sym.name)
+        if m:
+            sub[sym] = sp.Symbol(rf"\frac{{d{m.group(1)}}}{{d{m.group(2)}}}")
+    return sp.latex(expr.xreplace(sub) if sub else expr)
+
+
+def format_solution_set(sol):
+    """Human-readable form of a SymPy solution set, e.g. 0 ≤ x ≤ 1."""
+    if isinstance(sol, sp.FiniteSet):
+        return "x = " + ", ".join(str(v) for v in sol)
+    text = str(sol.as_relational(x))
+    for a_, b_ in ((" & ", " and "), (" | ", " or "), ("<=", "≤"),
+                   (">=", "≥")):
+        text = text.replace(a_, b_)
+    return text.replace("(", "").replace(")", "")
+
+
 def _solve_abs_multi(lhs, rhs, abs_atoms):
-    """Case split over EVERY absolute value (sign of each argument)."""
+    """Case split over EVERY absolute value (sign of each argument).
+    Each case yields a SET (points or intervals); the answer is their
+    union, so equations like |x| + |x-1| = 1 give 0 ≤ x ≤ 1."""
     if len(abs_atoms) > 3:
         raise ValueError("At most 3 absolute-value terms are supported.")
     if any(a.args[0].has(sp.Abs) for a in abs_atoms):
@@ -785,26 +872,42 @@ def _solve_abs_multi(lhs, rhs, abs_atoms):
     steps = [f"Start: {lhs} = {rhs}",
              "There are several absolute values, so split into cases by "
              "the sign of each expression inside |...|."]
-    roots = []
+    total = sp.EmptySet
     for signs in itertools.product((1, -1), repeat=len(abs_atoms)):
         sub = {a: sg * a.args[0] for a, sg in zip(abs_atoms, signs)}
         label = " and ".join(
             f"{a.args[0]} {'>=' if sg == 1 else '<'} 0"
             for a, sg in zip(abs_atoms, signs))
         l2, r2 = lhs.xreplace(sub), rhs.xreplace(sub)
-        try:
-            cands = sp.solve(sp.Eq(l2, r2), x)
-        except NotImplementedError:
+        region = sp.S.Reals
+        for a, sg in zip(abs_atoms, signs):
+            cond = (a.args[0] >= 0) if sg == 1 else (a.args[0] < 0)
+            region = region.intersect(
+                sp.solve_univariate_inequality(cond, x, relational=False))
+        case_sol = sp.solveset(sp.Eq(l2, r2), x, domain=sp.S.Reals)
+        if isinstance(case_sol, sp.ConditionSet):
+            raise ValueError("Could not solve one of the absolute-value "
+                             "cases in closed form.")
+        part = region.intersect(case_sol)
+        if part == sp.EmptySet:
             continue
-        for r in _verify(lhs, rhs, cands):
-            ok = all((float(sp.N(a.args[0].subs(x, r))) >= -1e-12) == (sg == 1)
-                     or abs(float(sp.N(a.args[0].subs(x, r)))) < 1e-12
-                     for a, sg in zip(abs_atoms, signs))
-            if ok and r not in roots:
-                steps.append(f"Case {label}: x = {r} (consistent with the case).")
-                roots.append(r)
-    steps.append(_solution_line(roots))
-    return steps, set(roots)
+        total = total.union(part)
+        if isinstance(part, sp.FiniteSet):
+            for r in sorted(part, key=lambda v: float(v)):
+                steps.append(f"Case {label}: x = {r} "
+                             "(consistent with the case).")
+        else:
+            steps.append(f"Case {label}: every x with "
+                         f"{format_solution_set(part)} works.")
+    if isinstance(total, sp.FiniteSet):
+        roots = _verify(lhs, rhs, sorted(total, key=lambda v: float(v)))
+        steps.append(_solution_line(roots))
+        return steps, set(roots)
+    if total == sp.EmptySet:
+        steps.append(_solution_line([]))
+        return steps, set()
+    steps.append("Solution: " + format_solution_set(total))
+    return steps, total
 
 
 def _solve_abs_steps(lhs, rhs):
@@ -990,9 +1093,47 @@ def _fmt(v):
     return str(v)
 
 
+def _set_samples(sol):
+    """A few representative points of an interval / union of intervals."""
+    pts = []
+    for part in (sol.args if isinstance(sol, sp.Union) else [sol]):
+        if isinstance(part, sp.Interval):
+            lo, hi = part.start, part.end
+            if lo.is_finite and hi.is_finite:
+                cands = [(lo + hi) / 2, lo + (hi - lo) / 4]
+                if not part.left_open:
+                    cands.append(lo)
+                if not part.right_open:
+                    cands.append(hi)
+            elif lo.is_finite:
+                cands = [lo + 1, lo + 10] + ([] if part.left_open else [lo])
+            elif hi.is_finite:
+                cands = [hi - 1, hi - 10] + ([] if part.right_open else [hi])
+            else:
+                cands = [0, 1, -1]
+            pts += cands
+        elif isinstance(part, sp.FiniteSet):
+            pts += list(part)
+    return pts
+
+
 def _final_verify(text, steps, sol):
     """Shared last stage for EVERY solving path: substitute each answer
     into the ORIGINAL equation(s) and drop any that do not hold."""
+    if isinstance(sol, sp.Set) and not isinstance(sol, sp.FiniteSet):
+        lhs_t, rhs_t = text.split("=", 1)
+        lhs, rhs = parse(lhs_t), parse(rhs_t)
+        pts = _set_samples(sol)
+        if not pts or not all(_holds(lhs, rhs, x, p) for p in pts):
+            raise ValueError("internal check failed: the solution set "
+                             "does not satisfy the original equation.")
+        note = ("Verification: sample points "
+                + ", ".join(f"x = {p}" for p in pts[:4])
+                + " from the solution set all satisfy the original "
+                  "equation. ✓")
+        steps = list(steps)
+        steps.insert(len(steps) - 1, note)
+        return steps, sol
     if not sol:
         return steps, sol
     if isinstance(sol, dict):  # linear system
@@ -1039,7 +1180,15 @@ def _final_verify(text, steps, sol):
 def solve_any(equation_text):
     """Solve any supported equation family and verify the answer.
     Returns (steps, solutions) — a set of values, or a dict for systems."""
-    steps, sol = _solve_any_core(equation_text)
+    try:
+        steps, sol = _solve_any_core(equation_text)
+    except TypeError as e:
+        if "Relational" in str(e):  # sign of a symbolic parameter unknown
+            raise ValueError(
+                "This equation contains a symbolic parameter whose sign "
+                "decides the answer (e.g. x^2 = a). Give the parameter a "
+                "number, or use a linear form like x + a = 5.") from e
+        raise
     return _final_verify(equation_text.strip(), steps, sol)
 
 

@@ -1,40 +1,95 @@
 """
 Math Recognition & Step-by-Step Solver — Streamlit UI
 =====================================================
-Draw a math expression (or type it), the app recognizes/typesets it,
-and "Explain with AI" shows the full step-by-step solution produced by:
+Draw a math expression (or type / upload it), the app recognizes and
+typesets it, and "Explain with AI" shows the full step-by-step solution
+produced by:
   * a rule-based EXPERT SYSTEM (differentiation), or
   * an A* SEARCH (equation solving).
+
+Handwriting is read by Gemini first, then Grok if Gemini is unavailable
+or unreadable, then the offline pix2tex model.
 """
 
+import hashlib
 import os
 
-import numpy as np
 import sympy as sp
 import streamlit as st
 from streamlit_drawable_canvas import st_canvas
 
-from solver import differentiate_steps, solve_any, parse
-import ocr
-from ocr import (recognize_image, recognition_warnings,
-                 strip_derivative_prefix)
+from solver import (differentiate_steps, solve_any, parse,
+                    format_solution_set, pretty_text, result_latex)
+from ocr import (recognize, recognition_warnings, strip_derivative_prefix,
+                 available_engines)
 
 st.set_page_config(page_title="Math Recognition — AI Solver", page_icon="✍️",
                    layout="centered")
+
+# ---- small visual polish (theme colours live in .streamlit/config.toml)
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 2.2rem; max-width: 820px;}
+    .stButton > button {border-radius: 10px; font-weight: 600;}
+    [data-testid="stCanvasContainer"], iframe[title*="canvas"] {
+        border-radius: 12px;}
+    h1 {letter-spacing: -0.5px;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ---- API keys / model names: environment variables first (Codespaces or
+#      server secrets), then .streamlit/secrets.toml
+for _name in ("GEMINI_API_KEY", "GEMINI_MODEL", "XAI_API_KEY",
+              "XAI_MODEL", "OCR_TIMEOUT"):
+    if not os.environ.get(_name):
+        try:
+            os.environ[_name] = str(st.secrets[_name])
+        except Exception:
+            pass
 
 st.title("✍️ Math Recognition")
 st.caption("Handwrite a math expression → the AI recognizes it → "
            "solve it step by step.")
 
+# ------------------------------------------------------------ sidebar
 mode = st.sidebar.radio(
     "What do you want to do?",
     ["Differentiate  d/dx", "Solve an equation"],
 )
+DIFF = mode.startswith("Differentiate")
+
+var, implicit = "x", True
+if DIFF:
+    var = st.sidebar.selectbox("Differentiate with respect to",
+                               ["x", "y", "t"])
+    implicit = st.sidebar.checkbox(
+        "Treat y as a function of x (implicit differentiation)",
+        value=True, disabled=(var != "x"),
+        help="On: d/dx(y³) = 3y²·dy/dx.  Off: y is an ordinary symbol.")
+
+with st.sidebar.expander("Handwriting engines", expanded=False):
+    eng = available_engines()
+    st.markdown(
+        f"{'🟢' if eng['gemini'] else '⚪'} **Gemini** "
+        f"{'(key set)' if eng['gemini'] else '(no GEMINI_API_KEY)'}\n\n"
+        f"{'🟢' if eng['grok'] else '⚪'} **Grok** "
+        f"{'(key set)' if eng['grok'] else '(no XAI_API_KEY)'}\n\n"
+        f"{'🟢' if eng['pix2tex'] else '⚪'} **pix2tex** "
+        f"{'(offline, installed)' if eng['pix2tex'] else '(not installed)'}"
+    )
+    st.caption("Order: Gemini → Grok → pix2tex. The next engine is used "
+               "when one is missing, fails, times out, or returns "
+               "something that cannot be parsed.")
+
 st.sidebar.markdown("---")
 st.sidebar.markdown(
     "**How it works**\n"
     "- Input: draw with the mouse, upload an image, or type — a "
-    "Transformer OCR (pix2tex) reads handwriting and photos.\n"
+    "vision model (Gemini, then Grok) reads handwriting, with an "
+    "offline Transformer OCR (pix2tex) as the last fallback.\n"
     "- Differentiation: a rule-based **expert system** fires calculus "
     "rules and logs each one as a step.\n"
     "- Equations: linear ones are solved by an **A\\* search** whose "
@@ -43,15 +98,11 @@ st.sidebar.markdown(
     "step generator, and answers are verified by substitution."
 )
 
-# Gemini key: environment variable, or .streamlit/secrets.toml
-if not os.environ.get("GEMINI_API_KEY"):
-    try:
-        os.environ["GEMINI_API_KEY"] = st.secrets["GEMINI_API_KEY"]
-    except Exception:
-        pass
-
 if "expr_input" not in st.session_state:
     st.session_state["expr_input"] = "3*y^2"
+st.session_state.setdefault("ocr_cache", {})
+
+ENGINE_NAMES = {"gemini": "Gemini", "grok": "Grok", "pix2tex": "pix2tex"}
 
 
 def _recognize(source, blank=False):
@@ -60,39 +111,49 @@ def _recognize(source, blank=False):
         st.warning("Nothing to recognize yet — draw or upload an "
                    "equation first.")
         return
-    text = recognize_image(source)
+    raw = source.tobytes() if hasattr(source, "tobytes") else bytes(source)
+    key = hashlib.sha1(raw).hexdigest()
+    res = st.session_state["ocr_cache"].get(key)  # same image: no new API call
+    if res is None:
+        with st.spinner("Reading your handwriting…"):
+            res = recognize(source)
+        if res.text:  # never cache failures (they may be a bad network)
+            st.session_state["ocr_cache"][key] = res
+    text = res.text
     if text:
-        if mode.startswith("Differentiate"):
+        if DIFF:
             text = strip_derivative_prefix(text)
         st.session_state["expr_input"] = text
         problems = recognition_warnings(text)
-        if ocr.last_dropped:
+        if res.dropped:
             problems.append("symbols the solver does not understand were "
                             "ignored (" + ", ".join(
-                                "\\" + n for n in ocr.last_dropped) + ")")
+                                "\\" + n for n in res.dropped) + ")")
+        if res.doubtful and not problems:
+            problems.append("no engine produced a clean reading")
         if problems:
             st.warning(
                 "⚠️ Recognized — but this looks unreliable: "
                 + "; ".join(problems)
                 + ". The model probably misread the handwriting — "
-                  "please check and fix the text in the 'Type it' tab "
+                  "please check and fix the text in the box below "
                   "before solving.")
         else:
-            engine = {"gemini": "Gemini", "pix2tex": "pix2tex"}.get(
-                ocr.last_engine, "OCR")
-            st.success(f"Recognized ({engine}): `{text}` — you can edit "
-                       "it in the 'Type it' tab before solving.")
+            st.success(f"Recognized ({ENGINE_NAMES.get(res.engine, 'OCR')}): "
+                       f"`{text}` — you can edit it below before solving.")
     else:
-        why = ocr.last_error
+        why = res.error
         if why == "no_engine":
             msg = ("No handwriting engine is available. Set GEMINI_API_KEY "
-                   "(free key from Google AI Studio) in "
-                   ".streamlit/secrets.toml, or install the local model "
+                   "and/or XAI_API_KEY (environment variable or "
+                   ".streamlit/secrets.toml), or install the local model "
                    "with `pip install pix2tex`.")
-        elif why == "gemini_failed_no_fallback":
-            msg = (f"Gemini could not read the image "
-                   f"({ocr.last_gemini_error}) and the local pix2tex "
-                   "model is not installed.")
+        elif why == "cloud_failed_no_fallback":
+            detail = "; ".join(e for e in (res.gemini_error, res.grok_error)
+                               if e)
+            msg = (f"The online engines could not read the image "
+                   f"({detail}) and the local pix2tex model is not "
+                   "installed.")
         elif why == "model_error":
             msg = ("The local pix2tex model is installed but failed to "
                    "load or run — check the terminal for details.")
@@ -101,20 +162,17 @@ def _recognize(source, blank=False):
         else:
             msg = ("The model could not read this drawing — draw larger "
                    "and thicker, or type the expression.")
-        st.warning(msg + " Meanwhile you can type it in the 'Type it' tab.")
+        st.warning(msg + " Meanwhile you can type it in the box below.")
 
 
-tab_draw, tab_upload, tab_type = st.tabs(
-    ["✍️ Draw it", "🖼️ Upload an image", "⌨️ Type it"])
-
-expression = ""
+# ------------------------------------------------------------ input
+tab_draw, tab_upload = st.tabs(["✍️ Draw it", "🖼️ Upload an image"])
 
 with tab_draw:
     st.write("Draw the expression with the mouse on the board:")
-    if mode.startswith("Differentiate"):
-        st.caption("Tip: draw only the expression (e.g. 3y²) — in "
-                   "Differentiate mode you do not need to write d/dx, "
-                   "it is already implied.")
+    if DIFF:
+        st.caption("Tip: draw only the expression (e.g. 3y²) — you do not "
+                   "need to write d/dx, it is already implied.")
     canvas = st_canvas(
         fill_color="rgba(0,0,0,0)",
         stroke_width=7,
@@ -141,13 +199,41 @@ with tab_upload:
         if st.button("🔍 Recognize image"):
             _recognize(uploaded.getvalue())
 
-with tab_type:
-    expression = st.text_input(
-        "Expression" + (" (use = for the equation; separate a system "
-                         "with ; )" if mode.startswith("Solve") else ""),
-        key="expr_input",
-        help="Examples: 3*y^2 · sin(x^2) · (x^2+1)^3 · 2*x + 3 = 11",
-    )
+# One always-visible box: recognition fills it, the user can edit it.
+expression = st.text_input(
+    "Expression — recognized or typed" + (
+        "  (use = for the equation; separate a system with ; )"
+        if not DIFF else ""),
+    key="expr_input",
+    help="Examples: 3*y^2 · sin(x^2) · (x^2+1)^3 · 2*x + 3 = 11",
+)
+
+# ------------------------------------------------------------ solve
+def _solve(expression):
+    """Compute the solution and return everything needed to display it."""
+    out = {"expr": expression, "mode": mode, "var": var,
+           "implicit": implicit}
+    if DIFF:
+        steps, result = differentiate_steps(
+            expression, var=var,
+            implicit_vars=("y",) if (var == "x" and implicit) else ())
+        out.update(steps=steps, kind="diff",
+                   final=f"d/d{var} = {pretty_text(result)}",
+                   result_latex=result_latex(result))
+    else:
+        steps, sol = solve_any(expression)
+        if isinstance(sol, dict) and sol:
+            final = ", ".join(f"{k} = {v}" for k, v in sol.items())
+        elif isinstance(sol, sp.Set) and sol != sp.EmptySet:
+            final = format_solution_set(sol)
+        elif sol:
+            final = "x = " + ", ".join(str(s) for s in sol)
+        else:
+            final = None
+        out.update(steps=steps, kind="solve", final=final,
+                   note=steps[-1] if not final else None)
+    return out
+
 
 if expression:
     try:
@@ -159,34 +245,48 @@ if expression:
         st.markdown("**Recognized expression:**")
         st.latex(pretty)
     except Exception:
+        pretty = None
         st.info("Keep typing… the expression will be typeset when it parses.")
+
     if st.button("✨ Explain with AI", type="primary"):
-        if mode.startswith("Differentiate") and "=" in expression:
+        if DIFF and "=" in expression:
             st.warning("This is an equation — switch to "
                        "'Solve an equation' mode.")
-        elif mode.startswith("Solve") and "=" not in expression:
+        elif not DIFF and "=" not in expression:
             st.warning("This is an expression, not an equation — "
                        "switch to 'Differentiate' mode, or add '='.")
         else:
             try:
-                if mode.startswith("Differentiate"):
-                    steps, result = differentiate_steps(expression, var="x")
-                    st.markdown(f"### Solved: derivative of {expression}")
-                    for i, s in enumerate(steps, 1):
-                        st.markdown(f"**Step {i}.** {s}")
-                    st.success(f"Final answer:  d/dx = {result}")
-                    st.latex(rf"\frac{{d}}{{dx}}\left({pretty}\right) = {sp.latex(result)}")
-                else:
-                    steps, sol = solve_any(expression)
-                    st.markdown(f"### Solved: {expression}")
-                    for i, s in enumerate(steps, 1):
-                        st.markdown(f"**Step {i}.** {s}")
-                    if isinstance(sol, dict) and sol:
-                        st.success("Final answer:  " + ", ".join(
-                            f"{k} = {v}" for k, v in sol.items()))
-                    elif sol:
-                        st.success(f"Final answer:  x = {', '.join(str(s) for s in sol)}")
-                    else:
-                        st.info(steps[-1])
+                st.session_state["solution"] = _solve(expression)
+                st.session_state["solution_error"] = None
             except Exception as e:
-                st.error(f"Could not solve this one yet: {e}")
+                st.session_state["solution"] = None
+                st.session_state["solution_error"] = (expression, str(e))
+
+    # The result stays on screen across reruns (switching tabs, editing
+    # the sidebar...) for as long as it still matches the current input.
+    sol = st.session_state.get("solution")
+    err = st.session_state.get("solution_error")
+    if err and err[0] == expression:
+        st.error(f"Could not solve this one yet: {err[1]}")
+    elif (sol and sol["expr"] == expression and sol["mode"] == mode
+          and sol["var"] == var and sol["implicit"] == implicit):
+        label = ("derivative of" if sol["kind"] == "diff" else "solve")
+        st.markdown(f"### Solution — {label} `{expression}`")
+        for i, s in enumerate(sol["steps"], 1):
+            with st.container(border=True):
+                st.markdown(f"**Step {i}.** {pretty_text(s)}")
+        if sol["final"]:
+            st.success(f"Final answer:  {sol['final']}")
+        else:
+            st.info(sol["note"])
+        if sol["kind"] == "diff" and pretty:
+            st.latex(rf"\frac{{d}}{{d{sol['var']}}}\left({pretty}\right)"
+                     rf" = {sol['result_latex']}")
+        text_out = "\n".join(
+            [f"{label} {expression}", ""]
+            + [f"Step {i}. {pretty_text(s)}"
+               for i, s in enumerate(sol["steps"], 1)]
+            + ["", f"Final answer: {sol['final'] or sol['note']}"])
+        st.download_button("⬇️ Download solution (.txt)", text_out,
+                           file_name="solution.txt")
