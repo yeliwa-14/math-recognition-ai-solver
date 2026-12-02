@@ -43,19 +43,17 @@ no key, fails, times out, or returns something the solver cannot parse:
 1. **Gemini** — free key from Google AI Studio → `GEMINI_API_KEY`.
 2. **Groq** — free key from console.groq.com (free tier, no card) →
    `GROQ_API_KEY`.
-3. **Grok (xAI)** — key from console.x.ai → `XAI_API_KEY`. xAI has no
-   guaranteed free credits (prepaid), so this engine is optional.
-4. **pix2tex** — offline, no key (`install-ocr.bat`, ~2 GB). Last
+3. **pix2tex** — offline, no key (`install-ocr.bat`, ~2 GB). Last
    resort only: it runs when every cloud engine produced nothing at
    all, and never overrules a cloud reading.
 
 Give the keys as environment variables (in **GitHub Codespaces**: Settings →
 Secrets → Codespaces, then restart the codespace) or in
 `.streamlit/secrets.toml` (copy `secrets.example.toml`; only `secrets.toml`
-is git-ignored — never commit a key). Optional `GEMINI_MODEL` / `GROQ_MODEL` /
-`XAI_MODEL` (one name, or a comma-separated list tried in order) override
+is git-ignored — never commit a key). Optional `GEMINI_MODEL` / `GROQ_MODEL`
+(one name, or a comma-separated list tried in order) override
 the defaults (`gemini-3.8-flash` → `gemini-3.7-flash`; Groq:
-`qwen/qwen3.8-27b`; `grok-4.7` → `grok-4`; `gemini-2.5-flash` was
+`qwen/qwen3.8-27b`; `gemini-2.5-flash` was
 retired on 2026-12-01). Model names
 change often — check the providers' model pages before the demo.
 `OCR_TIMEOUT` (seconds, default 25) limits how long one cloud call may

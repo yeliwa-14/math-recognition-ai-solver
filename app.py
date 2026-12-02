@@ -7,9 +7,9 @@ produced by:
   * a rule-based EXPERT SYSTEM (differentiation), or
   * an A* SEARCH (equation solving).
 
-Handwriting is read by Gemini first, then Groq, then Grok; the
-offline pix2tex model runs only if every cloud engine produced
-nothing at all.
+Handwriting is read by Gemini first, then Groq; the offline
+pix2tex model runs only if every cloud engine produced nothing
+at all.
 """
 
 import hashlib
@@ -45,7 +45,7 @@ st.markdown(
 # ---- API keys / model names: environment variables first (Codespaces or
 #      server secrets), then .streamlit/secrets.toml
 for _name in ("GEMINI_API_KEY", "GEMINI_MODEL", "GROQ_API_KEY",
-              "GROQ_MODEL", "XAI_API_KEY", "XAI_MODEL", "OCR_TIMEOUT"):
+              "GROQ_MODEL", "OCR_TIMEOUT"):
     if not os.environ.get(_name):
         try:
             os.environ[_name] = str(st.secrets[_name])
@@ -80,12 +80,10 @@ with st.sidebar.expander("Handwriting engines", expanded=False):
         f"{'(key set)' if eng['gemini'] else '(no GEMINI_API_KEY)'}\n\n"
         f"{'🟢' if eng['groq'] else '⚪'} **Groq** "
         f"{'(key set)' if eng['groq'] else '(no GROQ_API_KEY)'}\n\n"
-        f"{'🟢' if eng['grok'] else '⚪'} **Grok** "
-        f"{'(key set)' if eng['grok'] else '(no XAI_API_KEY)'}\n\n"
         f"{'🟢' if eng['pix2tex'] else '⚪'} **pix2tex** "
         f"{'(offline, installed)' if eng['pix2tex'] else '(not installed)'}"
     )
-    st.caption("Order: Gemini → Groq → Grok → pix2tex. The next engine "
+    st.caption("Order: Gemini → Groq → pix2tex. The next engine "
                "is used when one is missing, fails, times out, or "
                "returns something that cannot be parsed — except "
                "pix2tex, which runs only when every cloud engine "
@@ -95,7 +93,7 @@ st.sidebar.markdown("---")
 st.sidebar.markdown(
     "**How it works**\n"
     "- Input: draw with the mouse, upload an image, or type — a "
-    "vision model (Gemini, then Groq, then Grok) reads handwriting, "
+    "vision model (Gemini, then Groq) reads handwriting, "
     "with an offline Transformer OCR (pix2tex) kept as a last resort "
     "that runs only if every cloud engine produced nothing.\n"
     "- Differentiation: a rule-based **expert system** fires calculus "
@@ -121,8 +119,7 @@ if "expr_input" not in st.session_state:
     st.session_state["expr_input"] = "3*y^2"
 st.session_state.setdefault("ocr_cache", {})
 
-ENGINE_NAMES = {"gemini": "Gemini", "groq": "Groq", "grok": "Grok",
-                "pix2tex": "pix2tex"}
+ENGINE_NAMES = {"gemini": "Gemini", "groq": "Groq", "pix2tex": "pix2tex"}
 
 
 def _recognize(source, blank=False, engines=None):
@@ -175,14 +172,13 @@ def _recognize(source, blank=False, engines=None):
     else:
         why = res.error
         if why == "no_engine":
-            msg = ("No handwriting engine is available. Set GEMINI_API_KEY, "
-                   "GROQ_API_KEY and/or XAI_API_KEY (environment variable "
+            msg = ("No handwriting engine is available. Set GEMINI_API_KEY "
+                   "or GROQ_API_KEY (environment variable "
                    "or .streamlit/secrets.toml), or install the local "
                    "model with `pip install pix2tex`.")
         elif why == "cloud_failed_no_fallback":
             detail = "; ".join(
-                e for e in (res.gemini_error, res.groq_error,
-                            res.grok_error) if e)
+                e for e in (res.gemini_error, res.groq_error) if e)
             if engines is not None:
                 # single-engine re-read: pix2tex was not consulted
                 # because the user asked for THIS engine, not because
@@ -241,7 +237,7 @@ with tab_upload:
 # that has not read it yet — no need to draw the equation again.
 if st.session_state.get("last_image") is not None:
     _eng_now = available_engines()
-    _remaining = [e for e in ("gemini", "groq", "grok", "pix2tex")
+    _remaining = [e for e in ("gemini", "groq", "pix2tex")
                   if _eng_now.get(e)
                   and e not in st.session_state.get("tried_engines", [])]
     if _remaining:

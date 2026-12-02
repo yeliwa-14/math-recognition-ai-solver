@@ -38,7 +38,7 @@ explanation the student sees *is* the algorithm's own trace.
 ## 2. System Architecture
 
 ```
-Draw / Type ──► OCR (Gemini → Groq → Grok → pix2tex last-resort chain) ──► LaTeX
+Draw / Type ──► OCR (Gemini → Groq → pix2tex last-resort chain) ──► LaTeX
                                                    │
                                         LaTeX→text converter
                                         (brace-matching parser)
@@ -58,12 +58,12 @@ Draw / Type ──► OCR (Gemini → Groq → Grok → pix2tex last-resort chai
 | Expert systems (knowledge base + inference engine) | Differentiation rules and the engine that fires them |
 | Informed search — A\* | Solving linear equations; the search path is the explanation |
 | Heuristic design & admissibility | The equation-distance heuristic (Section 4.2) |
-| Deep learning / Transformers | Handwriting recognition (Gemini vision, Groq as second cloud engine, Grok as third, pix2tex LaTeX-OCR offline last resort) |
+| Deep learning / Transformers | Handwriting recognition (Gemini vision, Groq as second cloud engine, pix2tex LaTeX-OCR offline last resort) |
 | Symbolic computation | SymPy for parsing and answer verification only |
 
 ## 3. Handwriting Recognition
 
-Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **Groq** (free tier) as a second cloud engine, **Grok (xAI)** as a third, and **pix2tex (LaTeX-OCR)** as an offline last resort; an engine is skipped when it has no key, fails, times out, or returns text the solver cannot parse. pix2tex runs only when every cloud engine produced nothing at all — its readings are much weaker, so it never overrules a cloud reading. pix2tex is a pre-trained
+Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **Groq** (free tier) as a second cloud engine, and **pix2tex (LaTeX-OCR)** as an offline last resort; an engine is skipped when it has no key, fails, times out, or returns text the solver cannot parse. pix2tex runs only when every cloud engine produced nothing at all — its readings are much weaker, so it never overrules a cloud reading. pix2tex is a pre-trained
 encoder–decoder Transformer that maps an image of a formula to LaTeX.
 Its output is converted to the solver's input syntax by a small
 brace-matching parser that handles nested fractions, square roots,
