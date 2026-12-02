@@ -38,7 +38,7 @@ explanation the student sees *is* the algorithm's own trace.
 ## 2. System Architecture
 
 ```
-Draw / Type ──► OCR (Gemini → Grok → pix2tex fallback chain) ──► LaTeX
+Draw / Type ──► OCR (Gemini → Groq → Grok → pix2tex last-resort chain) ──► LaTeX
                                                    │
                                         LaTeX→text converter
                                         (brace-matching parser)
@@ -58,12 +58,12 @@ Draw / Type ──► OCR (Gemini → Grok → pix2tex fallback chain) ──►
 | Expert systems (knowledge base + inference engine) | Differentiation rules and the engine that fires them |
 | Informed search — A\* | Solving linear equations; the search path is the explanation |
 | Heuristic design & admissibility | The equation-distance heuristic (Section 4.2) |
-| Deep learning / Transformers | Handwriting recognition (Gemini vision, Grok as second cloud engine, pix2tex LaTeX-OCR offline fallback) |
+| Deep learning / Transformers | Handwriting recognition (Gemini vision, Groq as second cloud engine, Grok as third, pix2tex LaTeX-OCR offline last resort) |
 | Symbolic computation | SymPy for parsing and answer verification only |
 
 ## 3. Handwriting Recognition
 
-Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **Grok (xAI)** as a second cloud engine and **pix2tex (LaTeX-OCR)** as an offline fallback; an engine is skipped when it has no key, fails, times out, or returns text the solver cannot parse. pix2tex is a pre-trained
+Recognition uses **Gemini Flash vision** (free tier) as the primary engine, because freehand math is outside what a typeset-trained model reads well, with **Groq** (free tier) as a second cloud engine, **Grok (xAI)** as a third, and **pix2tex (LaTeX-OCR)** as an offline last resort; an engine is skipped when it has no key, fails, times out, or returns text the solver cannot parse. pix2tex runs only when every cloud engine produced nothing at all — its readings are much weaker, so it never overrules a cloud reading. pix2tex is a pre-trained
 encoder–decoder Transformer that maps an image of a formula to LaTeX.
 Its output is converted to the solver's input syntax by a small
 brace-matching parser that handles nested fractions, square roots,
@@ -182,7 +182,7 @@ into the original equation** before it is reported.
 
 ## 6. Testing and Results
 
-The project ships with a unit-test suite (129 tests, all passing: 68 solver + 55 OCR + 6 keypad):
+The project ships with a unit-test suite (133 tests, all passing: 68 solver + 59 OCR + 6 keypad):
 
 - **Differentiation:** 7 test cases (8 checks) compared symbolically
   against SymPy, including implicit differentiation, chain, product,
@@ -207,8 +207,8 @@ The project ships with a unit-test suite (129 tests, all passing: 68 solver + 55
   steps show the reference angle.
 - **LaTeX converter & image pipeline:** nested fractions and
   `\cdot`/`\times`-style operator output from the OCR model;
-  ink-cropping preprocessing; Gemini-first engine with pix2tex
-  fallback and structured failure reasons.
+  ink-cropping preprocessing; Gemini-first engine chain with pix2tex
+  as last resort and structured failure reasons.
 - **Audit regressions:** an independent code review found eight
   correctness/robustness problems (unsafe `eval` input, a log root
   accepted outside the real domain, 2×2 systems crashing, free symbols
@@ -237,7 +237,7 @@ luck.
 - OCR accuracy on handwriting is the weakest link: Gemini is far
   better than pix2tex (pre-trained mainly on printed formulas) but is
   an online service with a free-tier rate limit; pix2tex is the
-  offline fallback.
+  offline last resort.
 - Input is allow-listed before `parse_expr` (which uses `eval`); this
   is adequate for a local demo but is not a sandbox for public hosting.
 - Equations with more than three absolute values, or nested ones, are

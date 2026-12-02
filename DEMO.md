@@ -23,7 +23,9 @@ techniques from our course."
    (Backup input: the **Upload an image** tab takes a photo/screenshot
    of an equation through the same OCR.)
    *Say:* "A vision model (Gemini) converts the handwriting to LaTeX —
-   with an offline Transformer OCR (LaTeX-OCR) as the fallback."
+   with a second free cloud engine (Groq) behind it, and an offline
+   Transformer OCR (LaTeX-OCR) that runs only if the cloud engines
+   produce nothing at all."
 2. **Explain with AI** → the steps appear.
    *Say:* "Differentiation is done by a **rule-based expert system**: a
    knowledge base of calculus rules and an inference engine that walks
@@ -73,8 +75,8 @@ techniques from our course."
   constant-multiple, Pow → power/chain, function → chain), applies it,
   and recurses on the children — forward chaining over the tree.
 - **Where is the learning part?** The recognizer is a trained
-  vision Transformer model (Gemini, with pix2tex as offline fallback) —
-  deep learning.
+  vision Transformer model (Gemini, with Groq behind it and pix2tex
+  as an offline last resort) — deep learning.
   The solvers are *symbolic* AI: they don't learn, they reason — which
   is why their steps are explainable, unlike a neural net.
 - **What if the OCR misreads my handwriting?** Three defences: the

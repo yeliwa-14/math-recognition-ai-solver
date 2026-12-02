@@ -41,21 +41,26 @@ Engines are tried in this order; the next one is used when an engine has
 no key, fails, times out, or returns something the solver cannot parse:
 
 1. **Gemini** — free key from Google AI Studio → `GEMINI_API_KEY`.
-2. **Grok (xAI)** — key from console.x.ai → `XAI_API_KEY`. Check the xAI
-   console for the credits your account actually has; free allowances
-   change.
-3. **pix2tex** — offline, no key (`install-ocr.bat`, ~2 GB).
+2. **Groq** — free key from console.groq.com (free tier, no card) →
+   `GROQ_API_KEY`.
+3. **Grok (xAI)** — key from console.x.ai → `XAI_API_KEY`. xAI has no
+   guaranteed free credits (prepaid), so this engine is optional.
+4. **pix2tex** — offline, no key (`install-ocr.bat`, ~2 GB). Last
+   resort only: it runs when every cloud engine produced nothing at
+   all, and never overrules a cloud reading.
 
 Give the keys as environment variables (in **GitHub Codespaces**: Settings →
 Secrets → Codespaces, then restart the codespace) or in
 `.streamlit/secrets.toml` (copy `secrets.example.toml`; only `secrets.toml`
-is git-ignored — never commit a key). Optional `GEMINI_MODEL` / `XAI_MODEL`
-(one name, or a comma-separated list tried in order) override the defaults
-(`gemini-3.5-flash-lite` → `gemini-2.5-flash-lite`; `grok-4.7` → `grok-4`;
-`gemini-2.5-flash` was retired on 2026-12-01). Model names change often —
-check the providers' model pages before the demo. `OCR_TIMEOUT` (seconds,
-default 25) limits how long one cloud call may take. The sidebar's
-"Handwriting engines" panel shows which engines are configured.
+is git-ignored — never commit a key). Optional `GEMINI_MODEL` / `GROQ_MODEL` /
+`XAI_MODEL` (one name, or a comma-separated list tried in order) override
+the defaults (`gemini-3.8-flash` → `gemini-3.7-flash`; Groq:
+`qwen/qwen3.8-27b`; `grok-4.7` → `grok-4`; `gemini-2.5-flash` was
+retired on 2026-12-01). Model names
+change often — check the providers' model pages before the demo.
+`OCR_TIMEOUT` (seconds, default 25) limits how long one cloud call may
+take. The sidebar's "Handwriting engines" panel shows which engines are
+configured.
 
 Colours and server settings live in `.streamlit/config.toml` (committed).
 
@@ -81,7 +86,7 @@ the drawing tab simply tells you the model is not installed.
 python -m unittest discover -s tests -v
 ```
 
-129 tests (68 solver + 55 OCR + 6 keypad): differentiation vs SymPy (including the implicit case and a
+133 tests (68 solver + 59 OCR + 6 keypad): differentiation vs SymPy (including the implicit case and a
 named quotient rule), A\* solutions, heuristic admissibility and path
 optimality against brute-force BFS on 10 hand-picked equations plus
 150 randomized ones, and the universal solver — cubic factoring,

@@ -3,9 +3,12 @@ Handwritten-math OCR bridge.
 
 Primary engine: Gemini Flash vision (free tier, needs GEMINI_API_KEY),
 which reads freehand math far better than a typeset-trained model.
-Fallback engine: pix2tex (LaTeX-OCR, a local Transformer) when there is
-no key, no network, or Gemini fails. Either way the result is LaTeX,
-which is converted into the solver's plain-text expression format.
+Second: Groq (free tier, GROQ_API_KEY), third: Grok (xAI, paid).
+Last resort: pix2tex (LaTeX-OCR, a local Transformer) — it runs ONLY
+when every cloud engine produced nothing at all (no key, failure,
+timeout, unreadable): its readings are far less accurate, so it never
+overrules a cloud reading. Either way the result is LaTeX, which is
+converted into the solver's plain-text expression format.
 
 All imports are lazy: the rest of the app (typed input + solver) works
 without any OCR engine installed.
@@ -32,11 +35,19 @@ _model = None
 # available; the 2.5 line returns 404 for this key.
 # Model names change often: check https://ai.google.dev/gemini-api/docs/models
 DEFAULT_GEMINI_MODELS = ("gemini-3.8-flash", "gemini-3.7-flash")
-# Grok (xAI) is the second cloud engine, used when Gemini has no key, fails,
-# times out, or returns something that cannot be parsed. OpenAI-compatible
-# chat-completions endpoint with image input (see docs.x.ai).
+# Grok (xAI) is the third cloud engine, used when Gemini and Groq have
+# no key, fail, time out, or return something that cannot be parsed.
+# OpenAI-compatible chat-completions endpoint with image input
+# (see docs.x.ai).
 XAI_URL = "https://api.x.ai/v1/chat/completions"
 DEFAULT_GROK_MODELS = ("grok-4.7", "grok-4")
+# Groq is the second cloud engine: a genuinely free tier (no card) with
+# vision models, OpenAI-compatible endpoint. Its free vision lineup
+# changed in late 2026 (the Llama 4 vision models are gone from the
+# models page); verified on the project's account 2026-12-02: the free
+# vision model is qwen/qwen3.8-27b. GROQ_MODEL can override.
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+DEFAULT_GROQ_MODELS = ("qwen/qwen3.8-27b",)
 
 # Seconds to wait for each cloud engine before moving on to the next one.
 OCR_TIMEOUT = float(os.environ.get("OCR_TIMEOUT", "25"))
@@ -81,8 +92,8 @@ class OcrResult:
     doubtful -- True when no engine produced a clean reading, so `text`
                is only an UNVERIFIED suggestion (could not be parsed, or
                had symbols dropped); the UI must ask the user to check it
-    gemini_error / grok_error -- each cloud engine's failure message,
-               if it was tried and failed
+    gemini_error / groq_error / grok_error -- each cloud engine's
+               failure message, if it was tried and failed
     """
     text: Optional[str] = None
     engine: Optional[str] = None
@@ -90,6 +101,7 @@ class OcrResult:
     dropped: list = field(default_factory=list)
     doubtful: bool = False
     gemini_error: Optional[str] = None
+    groq_error: Optional[str] = None
     grok_error: Optional[str] = None
 
 
@@ -526,6 +538,48 @@ def _grok_latex(img):
     return None, error
 
 
+def groq_models():
+    raw = os.environ.get("GROQ_MODEL", "")
+    chosen = [m.strip() for m in raw.split(",") if m.strip()]
+    return tuple(chosen) or DEFAULT_GROQ_MODELS
+
+
+def _groq_latex(img):
+    """Ask Groq for LaTeX. Returns (latex_or_None, error_or_None).
+    OpenAI-compatible endpoint, standard library only (like Grok)."""
+    key = os.environ.get("GROQ_API_KEY")
+    if not key:
+        return None, None
+    url = _png_data_url(img)
+    error = None
+    for model in groq_models():
+        body = json.dumps({
+            "model": model,
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url",
+                 "image_url": {"url": url, "detail": "high"}},
+                {"type": "text", "text": _OCR_PROMPT},
+            ]}],
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            GROQ_URL, data=body, method="POST",
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {key}",
+                     "User-Agent": "math-recognition-solver/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=OCR_TIMEOUT) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            latex = _clean_latex(data["choices"][0]["message"]["content"])
+            if latex:
+                return latex, None
+            error = f"{model}: empty answer"
+        except urllib.error.HTTPError as e:
+            error = f"{model}: HTTP {e.code}"
+        except Exception as e:  # network, bad JSON, no choices...
+            error = f"{model}: {type(e).__name__}: {e}"[:200]
+    return None, error
+
+
 def _run_with_timeout(fn, arg, label):
     """Run one cloud call but never let it freeze the app."""
     ex = ThreadPoolExecutor(max_workers=1)
@@ -567,6 +621,7 @@ def available_engines():
     import importlib.util
     return {
         "gemini": bool(os.environ.get("GEMINI_API_KEY")),
+        "groq": bool(os.environ.get("GROQ_API_KEY")),
         "grok": bool(_grok_key()),
         "pix2tex": importlib.util.find_spec("pix2tex") is not None,
     }
@@ -576,9 +631,10 @@ def recognize(image_data, engines=None) -> OcrResult:
     """Recognize a math expression in an image.
 
     Accepts a numpy array (RGBA, from the drawable canvas), a PIL
-    Image, or raw image bytes (an uploaded file). Tries Gemini first,
-    then Grok, then the local pix2tex model, and returns an OcrResult
-    (never raises, never touches shared state).
+    Image, or raw image bytes (an uploaded file). Tries the cloud
+    engines in order (Gemini, Groq, Grok), then — only if they all
+    produced nothing — the local pix2tex model, and returns an
+    OcrResult (never raises, never touches shared state).
 
     `engines` optionally restricts the chain to a subset/reordering of
     ("gemini", "grok", "pix2tex") — the app's "try another engine"
@@ -597,12 +653,14 @@ def recognize(image_data, engines=None) -> OcrResult:
         res.error = "image_error"
         return res
 
-    # 1) cloud engines in order: Gemini, then Grok. A cloud answer that
-    #    parses and has no dropped symbols is accepted at once; one that
-    #    does not is kept as a fallback while the next engine is tried.
+    # 1) cloud engines in order: Gemini, then Groq, then Grok. A cloud
+    #    answer that parses and has no dropped symbols is accepted at
+    #    once; one that does not is kept as a fallback while the next
+    #    engine is tried.
     cimg = _cloud_image(img)
     first_doubtful = None  # (text, engine, dropped)
-    cloud_chain = (("gemini", _gemini_latex), ("grok", _grok_latex))
+    cloud_chain = (("gemini", _gemini_latex), ("groq", _groq_latex),
+                   ("grok", _grok_latex))
     if engines is not None:
         cloud_chain = tuple(p for p in cloud_chain if p[0] in engines)
     for name, fn in cloud_chain:
@@ -621,36 +679,37 @@ def recognize(image_data, engines=None) -> OcrResult:
             return res
         if first_doubtful is None:
             first_doubtful = (text, name, dropped)
-    # 2) local pix2tex. A cloud answer that could not be parsed (or had
-    #    symbols dropped) counts as a FAILED reading, so pix2tex is tried
-    #    whenever it is installed. The doubtful cloud answer is kept only
-    #    as a last, clearly-flagged suggestion.
+    # 2) local pix2tex — LAST RESORT ONLY. If any cloud engine produced
+    #    a reading (even an unparseable or symbol-dropping one), that
+    #    reading is returned flagged doubtful and pix2tex is NOT
+    #    consulted: the local model is far less accurate than the cloud
+    #    engines, so it must never overrule them. pix2tex runs only
+    #    when every cloud engine produced nothing at all.
     def _doubtful_result(text, engine, dropped, error=None):
         res.text, res.engine, res.dropped = text, engine, dropped
         res.doubtful, res.error = True, error
         return res
 
+    if first_doubtful is not None:
+        return _doubtful_result(*first_doubtful)
+
     if engines is not None and "pix2tex" not in engines:
         # Single-engine re-read ("try another engine"): no local stage.
-        if first_doubtful:
-            return _doubtful_result(*first_doubtful)
         res.error = ("cloud_failed_no_fallback"
-                     if (res.gemini_error or res.grok_error)
+                     if (res.gemini_error or res.groq_error
+                         or res.grok_error)
                      else "unreadable")
         return res
 
     try:
         model = _load_model()
     except ImportError:
-        if first_doubtful:
-            return _doubtful_result(*first_doubtful)
         res.error = ("cloud_failed_no_fallback"
-                     if (res.gemini_error or res.grok_error)
+                     if (res.gemini_error or res.groq_error
+                         or res.grok_error)
                      else "no_engine")
         return res
     except Exception:
-        if first_doubtful:
-            return _doubtful_result(*first_doubtful)
         res.error = "model_error"
         return res
     candidates = []  # (text, dropped commands)
@@ -665,8 +724,6 @@ def recognize(image_data, engines=None) -> OcrResult:
     if best and not best_dropped and _parses(best):
         res.text, res.engine, res.dropped = best, "pix2tex", best_dropped
         return res
-    if first_doubtful:  # pix2tex was no better: keep the cloud suggestion
-        return _doubtful_result(*first_doubtful)
     if best:
         return _doubtful_result(best, "pix2tex", best_dropped)
     res.error = "model_error" if not candidates else "unreadable"
