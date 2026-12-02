@@ -32,9 +32,10 @@ the night before the demo, not in the classroom.
 ./start.sh
 ```
 
-One command: installs the light dependencies if they are missing, warns
-if no handwriting API key is configured, frees port 8501, and launches
-the app on http://localhost:8501.
+One command: installs everything that is missing — the light
+dependencies and the offline OCR model (pix2tex, ~2 GB, one-time
+download) — warns if no handwriting API key is configured, frees
+port 8501, and launches the app on http://localhost:8501.
 
 Manual run (any OS):
 
