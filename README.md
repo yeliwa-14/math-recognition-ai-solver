@@ -16,7 +16,7 @@ sidebar history of solved problems.
 |---|---|---|
 | Differentiation engine | **Rule-based Expert System** | A knowledge base of calculus rules (power, product, chain, implicit…). An inference engine walks the expression tree, fires the matching rule at each node, and logs every firing as one explanation step. |
 | Equation solver | **A\* Search** + dedicated step generators | Linear equations are solved by **A\* search** (state = the equation, actions = algebraic moves, goal = *x* isolated; the admissible heuristic is unit-tested against brute-force BFS, and **the A\* path is the step-by-step explanation**). Every other family has its own step generator — polynomials of any degree (factoring / quadratic formula), rational (LCD, extraneous-denominator check), radical (isolate, square, check), exponential & logarithmic (log laws, domain check), trigonometric (solutions in [0, 2π)), absolute value (case split), and linear systems (elimination). **Every candidate answer is verified by substitution into the original equation.** |
-| Handwriting recognition | **Vision LLM (Gemini Flash)** + **Transformer OCR** fallback (pix2tex) | Turns a board drawing into LaTeX, converted to the solver's input format. |
+| Handwriting recognition | **Vision LLMs (Groq primary, Gemini fallback)** + **Transformer OCR** last resort (pix2tex) | Turns a board drawing into LaTeX, converted to the solver's input format. |
 | Verification | SymPy | Parses expressions and checks every final answer. |
 
 ## Run it (Windows)
@@ -25,6 +25,16 @@ Double-click **`run.bat`** — first run creates a virtual environment and
 installs the dependencies, then the app opens in your browser. The
 offline OCR model (pix2tex, ~2 GB) is optional: run **`install-ocr.bat`**
 the night before the demo, not in the classroom.
+
+## Run it (Linux / macOS / GitHub Codespaces)
+
+```bash
+./start.sh
+```
+
+One command: installs the light dependencies if they are missing, warns
+if no handwriting API key is configured, frees port 8501, and launches
+the app on http://localhost:8501.
 
 Manual run (any OS):
 
@@ -84,7 +94,7 @@ the drawing tab simply tells you the model is not installed.
 python -m unittest discover -s tests -v
 ```
 
-133 tests (68 solver + 59 OCR + 6 keypad): differentiation vs SymPy (including the implicit case and a
+128 tests (68 solver + 54 OCR + 6 keypad): differentiation vs SymPy (including the implicit case and a
 named quotient rule), A\* solutions, heuristic admissibility and path
 optimality against brute-force BFS on 10 hand-picked equations plus
 150 randomized ones, and the universal solver — cubic factoring,
@@ -93,8 +103,8 @@ case), radical equations with extraneous-root rejection, exponential,
 logarithmic, trigonometric, absolute-value, and a 2×2 system — plus
 the LaTeX converter (nested fractions, `\cdot`, `\times`…) — plus the
 image pipeline (ink-cropping preprocessing; canvas arrays, PIL images
-and uploaded file bytes all accepted, Gemini-first engine with pix2tex
-fallback, structured failure reasons) — plus one regression test per
+and uploaded file bytes all accepted, Groq-first engine chain with
+Gemini fallback and pix2tex as last resort only, structured failure reasons) — plus one regression test per
 issue found in the code audit (input allow-list, real-domain log check,
 systems, constants in differentiation, radical steps, several |abs|,
 unified verification, LaTeX `\\pm` / `\\neq` / `\\sin 2x`).
@@ -102,8 +112,9 @@ unified verification, LaTeX `\\pm` / `\\neq` / `\\sin 2x`).
 ## Files
 
 - `app.py` — Streamlit UI (drawing board, modes, steps panel)
+- `start.sh` — one-command launcher for Linux/macOS/Codespaces (Windows: `run.bat`)
 - `solver.py` — expert system + A\* solver (the core; unit-tested)
-- `ocr.py` — Gemini-first / pix2tex-fallback OCR bridge + LaTeX→text converter
+- `ocr.py` — Groq-first / Gemini-fallback OCR bridge (pix2tex last resort) + LaTeX→text converter
 - `eval_ocr.py` + `eval/` — measures real handwriting accuracy on your own images (see `eval/README.md`)
 - `tests/` — unit tests (solver + OCR converter)
 - `PLAN.md` — architecture and algorithm mapping

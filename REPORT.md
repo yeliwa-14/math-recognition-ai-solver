@@ -182,7 +182,7 @@ into the original equation** before it is reported.
 
 ## 6. Testing and Results
 
-The project ships with a unit-test suite (133 tests, all passing: 68 solver + 59 OCR + 6 keypad):
+The project ships with a unit-test suite (128 tests, all passing: 68 solver + 54 OCR + 6 keypad):
 
 - **Differentiation:** 7 test cases (8 checks) compared symbolically
   against SymPy, including implicit differentiation, chain, product,
@@ -207,8 +207,8 @@ The project ships with a unit-test suite (133 tests, all passing: 68 solver + 59
   steps show the reference angle.
 - **LaTeX converter & image pipeline:** nested fractions and
   `\cdot`/`\times`-style operator output from the OCR model;
-  ink-cropping preprocessing; Gemini-first engine chain with pix2tex
-  as last resort and structured failure reasons.
+  ink-cropping preprocessing; Groq-first engine chain with Gemini
+  as fallback, pix2tex as last resort and structured failure reasons.
 - **Audit regressions:** an independent code review found eight
   correctness/robustness problems (unsafe `eval` input, a log root
   accepted outside the real domain, 2×2 systems crashing, free symbols
