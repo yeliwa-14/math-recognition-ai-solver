@@ -572,13 +572,17 @@ def available_engines():
     }
 
 
-def recognize(image_data) -> OcrResult:
+def recognize(image_data, engines=None) -> OcrResult:
     """Recognize a math expression in an image.
 
     Accepts a numpy array (RGBA, from the drawable canvas), a PIL
     Image, or raw image bytes (an uploaded file). Tries Gemini first,
-    then the local pix2tex model, and returns an OcrResult (never
-    raises, never touches shared state)."""
+    then Grok, then the local pix2tex model, and returns an OcrResult
+    (never raises, never touches shared state).
+
+    `engines` optionally restricts the chain to a subset/reordering of
+    ("gemini", "grok", "pix2tex") — the app's "try another engine"
+    button uses it to re-read the same image with ONE other engine."""
     res = OcrResult()
     try:
         from PIL import Image
@@ -598,7 +602,10 @@ def recognize(image_data) -> OcrResult:
     #    does not is kept as a fallback while the next engine is tried.
     cimg = _cloud_image(img)
     first_doubtful = None  # (text, engine, dropped)
-    for name, fn in (("gemini", _gemini_latex), ("grok", _grok_latex)):
+    cloud_chain = (("gemini", _gemini_latex), ("grok", _grok_latex))
+    if engines is not None:
+        cloud_chain = tuple(p for p in cloud_chain if p[0] in engines)
+    for name, fn in cloud_chain:
         latex, err = _run_with_timeout(fn, cimg, name)
         setattr(res, f"{name}_error", err)
         if not latex:
@@ -621,6 +628,15 @@ def recognize(image_data) -> OcrResult:
     def _doubtful_result(text, engine, dropped, error=None):
         res.text, res.engine, res.dropped = text, engine, dropped
         res.doubtful, res.error = True, error
+        return res
+
+    if engines is not None and "pix2tex" not in engines:
+        # Single-engine re-read ("try another engine"): no local stage.
+        if first_doubtful:
+            return _doubtful_result(*first_doubtful)
+        res.error = ("cloud_failed_no_fallback"
+                     if (res.gemini_error or res.grok_error)
+                     else "unreadable")
         return res
 
     try:

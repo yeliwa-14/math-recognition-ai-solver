@@ -182,7 +182,7 @@ into the original equation** before it is reported.
 
 ## 6. Testing and Results
 
-The project ships with a unit-test suite (119 tests, all passing: 68 solver + 51 OCR):
+The project ships with a unit-test suite (129 tests, all passing: 68 solver + 55 OCR + 6 keypad):
 
 - **Differentiation:** 7 test cases (8 checks) compared symbolically
   against SymPy, including implicit differentiation, chain, product,

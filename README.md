@@ -4,7 +4,11 @@ An AI course project inspired by smart-board math apps: handwrite a math
 expression **with the mouse**, **upload a photo/screenshot of one**, or
 type it — the app **recognizes** it, typesets it, and **"Explain with AI"**
 produces the full step-by-step solution. Recognized text lands in the
-typing box, so you can fix any misread before solving.
+typing box, so you can fix any misread before solving. The interface
+adds a large drawing board, a scientific on-screen keypad that works
+together with the physical keyboard, a "try another engine" button
+that re-reads the same drawing with the next OCR engine, and a
+sidebar history of solved problems.
 
 ## The AI inside (course algorithms, used for real)
 
@@ -77,7 +81,7 @@ the drawing tab simply tells you the model is not installed.
 python -m unittest discover -s tests -v
 ```
 
-119 tests (68 solver + 51 OCR): differentiation vs SymPy (including the implicit case and a
+129 tests (68 solver + 55 OCR + 6 keypad): differentiation vs SymPy (including the implicit case and a
 named quotient rule), A\* solutions, heuristic admissibility and path
 optimality against brute-force BFS on 10 hand-picked equations plus
 150 randomized ones, and the universal solver — cubic factoring,

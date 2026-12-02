@@ -31,6 +31,8 @@ techniques from our course."
    constant-multiple, power rule, then the chain rule because y is a
    function of x. Final answer: **6y·dy/dx** — implicit differentiation."
 3. **Second example** — type `sin(x²)` → chain-rule steps → `2x·cos(x²)`.
+   (Or build it on the scientific keypad under the typing box — the
+   keypad and the physical keyboard edit the same box.)
 4. **Equations** — Mode: *Solve an equation*, type `2x + 3 = 11`.
    *Say:* "Solving is an **A\* search**. The state is the equation
    itself, the actions are algebraic moves applied to both sides, and
@@ -83,7 +85,13 @@ techniques from our course."
   before solving, and a plausibility gate flags recognitions that use
   more than three different symbols — a misread invents extra letters,
   a real school expression doesn't — so the app warns instead of
-  confidently solving nonsense.
+  confidently solving nonsense. There is also a "Try another engine"
+  button that re-reads the same drawing with the next engine (Grok,
+  then the offline model) without drawing it again.
+- **Can it differentiate with respect to other variables?** Yes —
+  x, y or t can be picked in the sidebar, and if the expression
+  clearly uses a different single variable (like 3t²) the app
+  differentiates with respect to it and says so on screen.
 - **Does it solve every equation?** Every standard family: polynomials
   of any degree, rational, radical, exponential, logarithmic,
   trigonometric, absolute-value, and linear systems — each with its

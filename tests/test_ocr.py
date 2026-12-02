@@ -311,8 +311,13 @@ class TestOcrFailureReasons(_NoKeysMixin, unittest.TestCase):
     def test_dropped_commands_travel_with_the_result(self):
         import ocr
         from unittest import mock
+        # _load_model is mocked out: with a real pix2tex installed, its
+        # clean reading would legitimately beat the dropped-symbol
+        # cloud reading, and the dropped list under test is Gemini's.
         with mock.patch.object(ocr, "_gemini_latex",
-                               return_value=(r"\foo{3}+x", None)):
+                               return_value=(r"\foo{3}+x", None)), \
+             mock.patch.object(ocr, "_load_model",
+                               side_effect=ImportError):
             res = ocr.recognize(self._img())
         self.assertEqual(res.dropped, ["foo"])
 
@@ -330,7 +335,9 @@ class TestOcrFailureReasons(_NoKeysMixin, unittest.TestCase):
         expected = [ocr.latex_to_plain_ex(l) for l in latexes]
         with mock.patch.object(ocr, "_gemini_latex",
                                side_effect=lambda img: (
-                                   latexes[self._n.pop()], None)):
+                                   latexes[self._n.pop()], None)), \
+             mock.patch.object(ocr, "_load_model",
+                               side_effect=ImportError):
             self._n = list(range(len(latexes)))[::-1]
             with ThreadPoolExecutor(4) as ex:
                 results = list(ex.map(
@@ -556,3 +563,59 @@ class TestGrokEngine(_NoKeysMixin, unittest.TestCase):
         eng = ocr.available_engines()
         self.assertTrue(eng["grok"])
         self.assertFalse(eng["gemini"])
+
+
+class TestEngineSelection(_NoKeysMixin, unittest.TestCase):
+    """recognize(engines=...) restricts the chain — the app's
+    "try another engine" button re-reads an image with ONE engine."""
+
+    def _img(self):
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (400, 300), "white")
+        ImageDraw.Draw(img).rectangle([150, 120, 250, 160], fill="black")
+        return img
+
+    def test_grok_only_never_calls_gemini(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_gemini_latex") as gem, \
+             mock.patch.object(ocr, "_grok_latex",
+                               return_value=("x+2", None)):
+            res = ocr.recognize(self._img(), engines=("grok",))
+        gem.assert_not_called()
+        self.assertEqual((res.text, res.engine), ("x+2", "grok"))
+
+    def test_pix2tex_only_never_calls_cloud(self):
+        import ocr
+        from unittest import mock
+        fake = mock.Mock(return_value="3y^{2}")
+        with mock.patch.object(ocr, "_gemini_latex") as gem, \
+             mock.patch.object(ocr, "_grok_latex") as grok, \
+             mock.patch.object(ocr, "_load_model", return_value=fake):
+            res = ocr.recognize(self._img(), engines=("pix2tex",))
+        gem.assert_not_called()
+        grok.assert_not_called()
+        self.assertEqual((res.text, res.engine), ("3y**(2)", "pix2tex"))
+
+    def test_single_engine_doubtful_does_not_fall_through(self):
+        import ocr
+        from unittest import mock
+        fake = mock.Mock(return_value="3y^{2}")
+        with mock.patch.object(ocr, "_gemini_latex",
+                               return_value=(r"3y^{\uparrow}", None)), \
+             mock.patch.object(ocr, "_load_model",
+                               return_value=fake) as load:
+            res = ocr.recognize(self._img(), engines=("gemini",))
+        load.assert_not_called()  # pix2tex excluded from this re-read
+        self.assertTrue(res.doubtful)
+        self.assertEqual(res.engine, "gemini")
+
+    def test_single_engine_failure_reports_error(self):
+        import ocr
+        from unittest import mock
+        with mock.patch.object(ocr, "_grok_latex",
+                               return_value=(None, "x-err")):
+            res = ocr.recognize(self._img(), engines=("grok",))
+        self.assertIsNone(res.text)
+        self.assertEqual(res.error, "cloud_failed_no_fallback")
+        self.assertEqual(res.grok_error, "x-err")
